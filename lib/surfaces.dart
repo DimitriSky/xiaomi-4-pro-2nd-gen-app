@@ -4,6 +4,7 @@ import 'appearance.dart';
 import 'feedback.dart';
 import 'glass.dart';
 import 'glass_motion.dart';
+import 'glass2/slab.dart';
 
 /// Each route owns its backdrop, including during a platform push or swipe back.
 class AppScaffold extends StatelessWidget {
@@ -27,6 +28,25 @@ class AppScaffold extends StatelessWidget {
       body: body,
     );
     if (!finish.glass) return scaffold;
+    if (finish.v2) {
+      return DecoratedBox(
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: finish.day
+                ? [const Color(0xffeff3f2), finish.base, finish.floor]
+                : [
+                    const Color(0xff05080a),
+                    const Color(0xff0a1215),
+                    finish.floor,
+                  ],
+            stops: const [0, .62, 1],
+          ),
+        ),
+        child: scaffold,
+      );
+    }
     return CustomPaint(painter: _Backdrop(finish.day), child: scaffold);
   }
 }
@@ -91,6 +111,14 @@ class SurfacePanel extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final finish = context.finish;
+    if (finish.v2) {
+      return Slab(
+        radius: radius,
+        padding: padding,
+        selected: selected,
+        child: child,
+      );
+    }
     final content = Padding(padding: padding, child: child);
     if (!finish.glass) {
       return DecoratedBox(
@@ -220,6 +248,9 @@ class SurfaceIcon extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final f = context.finish;
+    if (f.v2) {
+      return SlabIcon(tooltip: tooltip, icon: icon, onPressed: onPressed);
+    }
     final button = IconButton(
       onPressed: onPressed,
       tooltip: tooltip,
@@ -253,7 +284,9 @@ class SurfaceAction extends StatelessWidget {
   final IconData icon;
   final VoidCallback? onPressed;
   @override
-  Widget build(BuildContext context) => context.finish.glass
+  Widget build(BuildContext context) => context.finish.v2
+      ? SlabAction(label: label, icon: icon, onPressed: onPressed)
+      : context.finish.glass
       ? GlassButton(
           onPressed: onPressed,
           label: label,

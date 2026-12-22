@@ -4,6 +4,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 
 import 'appearance.dart';
+import 'glass2/look.dart';
 import 'glass_motion.dart';
 
 /// Ribbed glass from the Magnetic Theme and Confirm controls.
@@ -14,6 +15,7 @@ const glassInk = Color(0xfff8f5f1);
 
 ui.FragmentProgram? _refraction;
 Future<void> loadGlass() async {
+  await Glass2.load();
   _refraction ??= await ui.FragmentProgram.fromAsset('shaders/magnetic.frag');
 }
 

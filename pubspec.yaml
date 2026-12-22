@@ -1,7 +1,7 @@
 name: scooter_key
 description: "Offline Bluetooth motor lock and telemetry for the Xiaomi 4 Pro (2nd Gen)."
 publish_to: 'none'
-version: 0.6.0+15
+version: 0.7.0+16
 
 environment:
   sdk: ^3.13.7
@@ -28,5 +28,13 @@ flutter:
     - assets/sounds/unlock.wav
     - assets/sounds/deep_lock.wav
     - assets/sounds/deep_unlock.wav
+    - assets/glass2/
   shaders:
     - shaders/magnetic.frag
+    - shaders/glass2_stage.frag
+    - shaders/glass2_slab.frag
+    - shaders/glass2_latch.frag
+  fonts:
+    - family: Mona Sans
+      fonts:
+        - asset: assets/fonts/MonaSans.ttf

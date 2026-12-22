@@ -1,8 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'glass2/look.dart';
+
 /// The app surface and the optional motor controls are independent preferences.
 enum Finish {
+  night2('Glass v2', Icons.auto_awesome_rounded),
+  day2('Glass v2 day', Icons.wb_sunny_rounded),
   dark('Dark glass', Icons.dark_mode_rounded),
   light('Light glass', Icons.light_mode_rounded),
   original('Original', Icons.layers_outlined);
@@ -11,31 +15,50 @@ enum Finish {
   final String label;
   final IconData icon;
   bool get glass => this != original;
-  bool get day => this == light;
+  bool get v2 => this == night2 || this == day2;
+  bool get day => this == light || this == day2;
+
+  /// Where the Glass v2 page ends, behind the latch.
+  Color get floor => day ? const Color(0xffd2dbdd) : const Color(0xff0a1114);
 
   Color get base => switch (this) {
+    night2 => const Color(0xff070c0e),
+    day2 => const Color(0xffe9eeed),
     light => const Color(0xffe5e0d7),
     dark => const Color(0xff101013),
     original => const Color(0xff101412),
   };
   Color get surface => switch (this) {
+    night2 => const Color(0xff141c1f),
+    day2 => const Color(0xfff6f9f8),
     light => const Color(0xfff7f4ee),
     dark => const Color(0xff242427),
     original => const Color(0xff1a201d),
   };
   Color get text => switch (this) {
+    night2 => const Color(0xffedf4f5),
+    day2 => const Color(0xff14211f),
     light => const Color(0xff241f18),
     dark => const Color(0xfff4f1ec),
     original => const Color(0xfff4f6f3),
   };
   Color get secondary => switch (this) {
+    night2 => const Color(0xff93a5ab),
+    day2 => const Color(0xff4b5e63),
     light => const Color(0xff60594f),
     dark => const Color(0xffbab6b0),
     original => const Color(0xffa7b0a9),
   };
-  Color get accent => day ? const Color(0xff38680c) : const Color(0xffc6fa63);
+  Color get accent => switch (this) {
+    night2 => const Color(0xffffb27c),
+    day2 => const Color(0xffa93a0b),
+    light => const Color(0xff38680c),
+    _ => const Color(0xffc6fa63),
+  };
   Color get blue => day ? const Color(0xff15568b) : const Color(0xffbcd6ff);
   Color get rule => switch (this) {
+    night2 => const Color(0x1fb9d6df),
+    day2 => const Color(0x26304a52),
     light => const Color(0x30605139),
     dark => const Color(0x20ffffff),
     original => const Color(0xff303933),
@@ -53,7 +76,8 @@ enum Finish {
 
   ThemeData get theme => _themes.putIfAbsent(this, _build);
   static final _themes = <Finish, ThemeData>{};
-  ThemeData _build() {
+  ThemeData _build() => v2 ? _glass2(_material()) : _material();
+  ThemeData _material() {
     final brightness = day ? Brightness.light : Brightness.dark;
     final colors = ColorScheme.fromSeed(
       seedColor: accent,
@@ -167,6 +191,41 @@ enum Finish {
         contentTextStyle: TextStyle(color: base),
         behavior: SnackBarBehavior.floating,
         shape: outline,
+      ),
+    );
+  }
+
+  /// The same component theme, set in the Glass v2 typeface.
+  ThemeData _glass2(ThemeData t) {
+    TextStyle? face(TextStyle? s, double weight) => s?.merge(
+      mona(s.fontSize ?? 14, weight: weight, width: 104, color: s.color),
+    );
+    final type = t.textTheme;
+    return t.copyWith(
+      splashFactory: NoSplash.splashFactory,
+      highlightColor: Colors.transparent,
+      textTheme: type.copyWith(
+        bodyLarge: face(type.bodyLarge, 480),
+        bodyMedium: face(type.bodyMedium, 450),
+        bodySmall: face(type.bodySmall, 450),
+        titleLarge: face(type.titleLarge, 580),
+        titleMedium: face(type.titleMedium, 540),
+        titleSmall: face(type.titleSmall, 540),
+        labelLarge: face(type.labelLarge, 560),
+        labelMedium: face(type.labelMedium, 500),
+        headlineSmall: face(type.headlineSmall, 560),
+      ),
+      appBarTheme: t.appBarTheme.copyWith(
+        titleTextStyle: mona(21, weight: 560, width: 112, color: text),
+      ),
+      textButtonTheme: TextButtonThemeData(
+        style: TextButton.styleFrom(
+          foregroundColor: accent,
+          textStyle: mona(14, weight: 560),
+        ),
+      ),
+      snackBarTheme: t.snackBarTheme.copyWith(
+        contentTextStyle: mona(14, color: base),
       ),
     );
   }

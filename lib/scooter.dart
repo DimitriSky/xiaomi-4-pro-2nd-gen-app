@@ -107,7 +107,7 @@ class Preferences {
   final bool glass, alerts, showBattery, lockLight, unlockLight;
   const Preferences({
     this.divider = 2,
-    this.finish = Finish.dark,
+    this.finish = Finish.night2,
     this.motorSound = MotorSound.metal,
     this.glass = true,
     this.alerts = true,
@@ -124,10 +124,7 @@ class Preferences {
         (s) => s.name == map['motorSound'],
         orElse: () => MotorSound.metal,
       ),
-      finish: Finish.values.firstWhere(
-        (f) => f.name == map['finish'],
-        orElse: () => Finish.dark,
-      ),
+      finish: _finish(map),
       divider: divisor != null && divisor.isFinite && divisor > 0 ? divisor : 2,
       glass: map['glass'] != false,
       alerts: map['alerts'] != false,
@@ -137,7 +134,20 @@ class Preferences {
     );
   }
 
+  // Settings saved before Glass v2 move to its matching mode once. Any theme
+  // chosen since then, and Original at any time, is kept as it is.
+  static Finish _finish(Map map) {
+    final saved = Finish.values.asNameMap()[map['finish']];
+    if (map['look'] == 2) return saved ?? Finish.night2;
+    return switch (saved) {
+      Finish.original => Finish.original,
+      Finish.light => Finish.day2,
+      _ => Finish.night2,
+    };
+  }
+
   String encode() => jsonEncode({
+    'look': 2,
     'divider': divider,
     'finish': finish.name,
     'motorSound': motorSound.name,
@@ -199,7 +209,7 @@ class Dashboard extends ChangeNotifier {
       notifications = notifications ?? ChargeNotifications(),
       vault = vault ?? Vault();
   final ChargeNotifications notifications;
-  final appearance = ValueNotifier(Finish.dark);
+  final appearance = ValueNotifier(Finish.night2);
   Preferences _preferences = const Preferences();
   Preferences get preferences => _preferences;
   set preferences(Preferences value) {

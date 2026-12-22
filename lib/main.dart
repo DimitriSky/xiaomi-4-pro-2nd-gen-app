@@ -13,6 +13,7 @@ import 'readings.dart';
 import 'bluetooth.dart';
 import 'feedback.dart';
 import 'glass.dart';
+import 'glass2/dashboard.dart';
 import 'settings.dart';
 import 'protocol.dart';
 import 'scooter.dart';
@@ -209,6 +210,15 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
         builder: (context, _) {
           if (d.loading) {
             return const Center(child: CircularProgressIndicator());
+          }
+          if (context.finish.v2) {
+            return Glass2Dashboard(
+              d,
+              replay: brandReplay,
+              onSettings: openSettings,
+              onSignIn: openXiaomiSignIn,
+              onAdvanced: openAdvancedSetup,
+            );
           }
           final connected = d.paired || d.demo;
           final locked = d.data?.locked;

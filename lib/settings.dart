@@ -7,6 +7,9 @@ import 'appearance.dart';
 import 'feedback.dart';
 import 'glass.dart';
 import 'glass_motion.dart';
+import 'glass2/picker.dart';
+import 'glass2/dashboard.dart';
+import 'glass2/look.dart';
 import 'readings.dart';
 import 'scooter.dart';
 import 'surfaces.dart';
@@ -84,11 +87,13 @@ class _DashboardSettingsState extends State<DashboardSettings> {
     padding: const EdgeInsets.fromLTRB(4, 20, 4, 10),
     child: Text(
       text,
-      style: TextStyle(
-        color: context.finish.accent,
-        fontSize: 16,
-        fontWeight: FontWeight.w700,
-      ),
+      style: context.finish.v2
+          ? mona(15, weight: 580, width: 112, color: context.finish.text)
+          : TextStyle(
+              color: context.finish.accent,
+              fontSize: 16,
+              fontWeight: FontWeight.w700,
+            ),
     ),
   );
 
@@ -140,10 +145,14 @@ class _DashboardSettingsState extends State<DashboardSettings> {
                 height: 48,
                 width: 56,
                 child: Center(
-                  child: _SwitchTrack(
-                    value: value,
-                    tint: color ?? (f.day ? const Color(0xff75ad31) : f.accent),
-                  ),
+                  child: f.v2
+                      ? Rocker(value: value, tint: color)
+                      : _SwitchTrack(
+                          value: value,
+                          tint:
+                              color ??
+                              (f.day ? const Color(0xff75ad31) : f.accent),
+                        ),
                 ),
               ),
             ),
@@ -156,6 +165,7 @@ class _DashboardSettingsState extends State<DashboardSettings> {
   @override
   Widget build(BuildContext context) {
     final d = widget.dashboard;
+    final v2 = context.finish.v2;
     return AppScaffold(
       title: 'Settings',
       body: SafeArea(
@@ -180,26 +190,35 @@ class _DashboardSettingsState extends State<DashboardSettings> {
                   ),
                 ),
                 section('Appearance'),
-                _ThemeSelector(
-                  value: finish,
-                  onChanged: (v) => change(() => finish = v),
-                ),
+                if (v2)
+                  ThemePicker(
+                    value: finish,
+                    onChanged: (v) => change(() => finish = v),
+                  )
+                else
+                  _ThemeSelector(
+                    value: finish,
+                    onChanged: (v) => change(() => finish = v),
+                  ),
                 const SizedBox(height: 12),
                 group([
-                  toggle('Glass controls', glass, (v) => glass = v),
+                  // Glass v2 has one latch, so there is nothing to switch off.
+                  if (!v2) toggle('Glass controls', glass, (v) => glass = v),
                   toggle(
-                    'Blue light on Lock',
+                    v2 ? 'Light on Lock' : 'Blue light on Lock',
                     lockLight,
                     (v) => lockLight = v,
-                    color: lockBlue,
-                    enabled: glass,
+                    color: v2 ? Glow.of(true, context.finish.day) : lockBlue,
+                    enabled: glass || v2,
                   ),
                   toggle(
-                    'Green light on Unlock',
+                    v2 ? 'Light on Unlock' : 'Green light on Unlock',
                     unlockLight,
                     (v) => unlockLight = v,
-                    color: unlockGreen,
-                    enabled: glass,
+                    color: v2
+                        ? Glow.of(false, context.finish.day)
+                        : unlockGreen,
+                    enabled: glass || v2,
                   ),
                   Divider(height: 1, color: context.finish.rule),
                   toggle(
@@ -211,7 +230,9 @@ class _DashboardSettingsState extends State<DashboardSettings> {
                 const SizedBox(height: 14),
                 ListenableBuilder(
                   listenable: d,
-                  builder: (_, _) => BatteryDetails(d.stats),
+                  builder: (_, _) => v2
+                      ? SurfacePanel(child: Metrics(d.stats))
+                      : BatteryDetails(d.stats),
                 ),
                 section('Motor sounds'),
                 group([
@@ -347,8 +368,10 @@ class _RangeStepper extends StatelessWidget {
                         style: TextStyle(
                           color: f.text,
                           fontSize: 28,
-                          fontWeight: FontWeight.w700,
-                          fontFeatures: const [FontFeature.tabularFigures()],
+                          fontWeight: f.v2 ? FontWeight.w400 : FontWeight.w700,
+                          fontFeatures: [
+                            if (!f.v2) const FontFeature.tabularFigures(),
+                          ],
                         ),
                       ),
                     ),
@@ -356,7 +379,7 @@ class _RangeStepper extends StatelessWidget {
                       fit: BoxFit.scaleDown,
                       child: DefaultTextStyle(
                         style: TextStyle(
-                          fontFamily: 'Roboto',
+                          fontFamily: f.v2 ? 'Mona Sans' : 'Roboto',
                           color: f.secondary,
                           fontSize: 14,
                         ),
@@ -404,14 +427,20 @@ class _ThemeSelector extends StatelessWidget {
   const _ThemeSelector({required this.value, required this.onChanged});
   final Finish value;
   final ValueChanged<Finish> onChanged;
+  static const _options = [
+    Finish.night2,
+    Finish.dark,
+    Finish.light,
+    Finish.original,
+  ];
   @override
   Widget build(BuildContext context) {
     final f = context.finish;
     return LayoutBuilder(
       builder: (_, box) {
-        final w = (box.maxWidth - 10) / Finish.values.length;
+        final w = (box.maxWidth - 10) / _options.length;
         return GlassMotion(
-          position: value.index.toDouble(),
+          position: _options.indexOf(value).toDouble(),
           builder: (pose) {
             final x = 5 + w * pose.position;
             return CustomPaint(
@@ -440,7 +469,7 @@ class _ThemeSelector extends StatelessWidget {
                       child: Row(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          for (final option in Finish.values)
+                          for (final option in _options)
                             Expanded(
                               child: Semantics(
                                 selected: option == value,

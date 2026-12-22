@@ -57,6 +57,10 @@ class TestNotifications extends ChargeNotifications {
   }
 }
 
+/// Motor and charging flows on the first glass theme. The same flows run on
+/// Glass v2 in glass2_test.
+MemoryVault classic() => MemoryVault()..settings = '{"finish":"dark","look":2}';
+
 void main() {
   test('reject invalid fields and preserve signed charging measurements', () {
     final stats = ChargeStats.decode({
@@ -93,7 +97,7 @@ void main() {
     (tester) async {
       final radio = FakeRadio();
       final n = TestNotifications();
-      final d = Dashboard(radio: radio, notifications: n, vault: MemoryVault())
+      final d = Dashboard(radio: radio, notifications: n, vault: classic())
         ..select = (_) async => null;
       await d.start();
       final pair = d.run(setup: fixtureOwner);
@@ -125,7 +129,7 @@ void main() {
     'a brief app switch keeps the session but blocks actions, then releases at five seconds',
     (tester) async {
       final radio = FakeRadio();
-      final d = Dashboard(radio: radio, vault: MemoryVault())
+      final d = Dashboard(radio: radio, vault: classic())
         ..select = (_) async => null;
       await d.start();
       final pair = d.run(setup: fixtureOwner);
@@ -152,8 +156,7 @@ void main() {
   testWidgets(
     'quick return reuses the link, Reconnect explicitly replaces it once without writing',
     (tester) async {
-      final vault = MemoryVault()
-        ..saved = Profile('local-test-1234', fixtureOwner);
+      final vault = classic()..saved = Profile('local-test-1234', fixtureOwner);
       final radio = ReconnectRadio();
       final d = Dashboard(vault: vault, radio: radio);
       await tester.pumpWidget(ScooterApp(d));
@@ -200,7 +203,7 @@ void main() {
       'Full reconnect survives a quick switch when the scooter appears ${duringPause ? "during" : "after"} pause',
       (tester) async {
         final radio = PausedScanRadio();
-        final vault = MemoryVault()
+        final vault = classic()
           ..saved = Profile('local-test-1234', fixtureOwner);
         final d = Dashboard(vault: vault, radio: radio);
         await tester.pumpWidget(ScooterApp(d));
@@ -233,8 +236,7 @@ void main() {
     'A backgrounded motor request never resumes writing, even on a quick return',
     (tester) async {
       final radio = PausedScanRadio();
-      final vault = MemoryVault()
-        ..saved = Profile('local-test-1234', fixtureOwner);
+      final vault = classic()..saved = Profile('local-test-1234', fixtureOwner);
       final d = Dashboard(vault: vault, radio: radio);
       await tester.pumpWidget(ScooterApp(d));
       await tester.pumpAndSettle();
@@ -258,8 +260,7 @@ void main() {
     tester,
   ) async {
     final radio = PausedScanRadio();
-    final vault = MemoryVault()
-      ..saved = Profile('local-test-1234', fixtureOwner);
+    final vault = classic()..saved = Profile('local-test-1234', fixtureOwner);
     final d = Dashboard(vault: vault, radio: radio);
     await tester.pumpWidget(ScooterApp(d));
     await tester.pumpAndSettle();
@@ -288,8 +289,7 @@ void main() {
     (tester) async {
       final radio = FakeRadio();
       radio.peripheral.locked = true;
-      final vault = MemoryVault()
-        ..saved = Profile('local-test-1234', fixtureOwner);
+      final vault = classic()..saved = Profile('local-test-1234', fixtureOwner);
       final d = Dashboard(vault: vault, radio: radio);
       await tester.pumpWidget(ScooterApp(d));
       await tester.pumpAndSettle();
@@ -321,7 +321,8 @@ void main() {
     (tester) async {
       final radio = FakeRadio();
       final n = TestNotifications();
-      final vault = MemoryVault()..settings = '{"alerts":false}';
+      final vault = classic()
+        ..settings = '{"alerts":false,"finish":"dark","look":2}';
       final d = Dashboard(radio: radio, notifications: n, vault: vault)
         ..select = (_) async => null;
       await d.start();
@@ -355,8 +356,7 @@ void main() {
   testWidgets(
     'reconnect through the glass button returns to a verified motor state',
     (tester) async {
-      final vault = MemoryVault()
-        ..saved = Profile('local-test-1234', fixtureOwner);
+      final vault = classic()..saved = Profile('local-test-1234', fixtureOwner);
       final radio = FakeRadio();
       final d = Dashboard(vault: vault, radio: radio);
       await tester.pumpWidget(ScooterApp(d));
@@ -403,8 +403,7 @@ void main() {
         return null;
       });
       final radio = ReconnectRadio();
-      final vault = MemoryVault()
-        ..saved = Profile('local-test-1234', fixtureOwner);
+      final vault = classic()..saved = Profile('local-test-1234', fixtureOwner);
       final d = Dashboard(radio: radio, vault: vault);
       await tester.pumpWidget(ScooterApp(d));
       await tester.pumpAndSettle();
@@ -446,8 +445,7 @@ void main() {
       tester.view.devicePixelRatio = 1;
       tester.view.physicalSize = const Size(390, 820);
       addTearDown(tester.view.reset);
-      final vault = MemoryVault()
-        ..saved = Profile('local-test-1234', fixtureOwner);
+      final vault = classic()..saved = Profile('local-test-1234', fixtureOwner);
       final radio = FakeRadio();
       final d = Dashboard(vault: vault, radio: radio);
       await tester.pumpWidget(ScooterApp(d));
@@ -486,9 +484,13 @@ void main() {
     testWidgets(
       'Reconnect displaces an active poll and repeated taps open one fresh session, glass=$glass',
       (tester) async {
-        final vault = MemoryVault()
+        final vault = classic()
           ..saved = Profile('local-test-1234', fixtureOwner)
-          ..settings = Preferences(glass: glass, alerts: false).encode();
+          ..settings = Preferences(
+            finish: Finish.dark,
+            glass: glass,
+            alerts: false,
+          ).encode();
         final radio = ReconnectRadio();
         final d = Dashboard(vault: vault, radio: radio);
         await tester.pumpWidget(ScooterApp(d));
@@ -542,8 +544,8 @@ void main() {
         messenger.setMockMethodCallHandler(feedback, null);
         messenger.setMockMethodCallHandler(SystemChannels.platform, null);
       });
-      final vault = MemoryVault()
-        ..settings = '{"divider":1.25,"finish":"future"}';
+      final vault = classic()
+        ..settings = '{"divider":1.25,"finish":"dark","look":2}';
       final d = Dashboard(vault: vault);
       await tester.pumpWidget(ScooterApp(d));
       await tester.pumpAndSettle();
@@ -596,7 +598,7 @@ void main() {
     tester.view.physicalSize = const Size(390, 820);
     addTearDown(tester.view.resetDevicePixelRatio);
     addTearDown(tester.view.resetPhysicalSize);
-    final vault = MemoryVault();
+    final vault = classic();
     final d = Dashboard(vault: vault);
     await tester.pumpWidget(ScooterApp(d));
     await tester.pumpAndSettle();

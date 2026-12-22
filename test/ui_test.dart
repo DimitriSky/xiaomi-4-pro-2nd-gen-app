@@ -17,6 +17,9 @@ import 'package:scooter_key/xiaomi_auth.dart';
 
 import 'session_test.dart' show FakeRadio, MemoryVault, Peripheral;
 
+/// These tests describe the first glass theme. See glass2_test for Glass v2.
+MemoryVault classic() => MemoryVault()..settings = '{"finish":"dark","look":2}';
+
 class FakeXiaomiDriver implements XiaomiSignInDriver {
   FakeXiaomiDriver({
     this.result = const [],
@@ -193,7 +196,7 @@ void main() {
       tester.view.viewPadding = const FakeViewPadding(top: 32, bottom: 24);
       tester.view.padding = tester.view.viewPadding;
       addTearDown(tester.view.reset);
-      final d = Dashboard(vault: MemoryVault());
+      final d = Dashboard(vault: classic());
       await tester.pumpWidget(ScooterApp(d));
       await tester.pumpAndSettle();
       await tester.ensureVisible(find.text('Try demo mode'));
@@ -236,7 +239,7 @@ void main() {
       tester.view.physicalSize = size;
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
-      final d = Dashboard(vault: MemoryVault());
+      final d = Dashboard(vault: classic());
       final key = GlobalKey();
       await tester.pumpWidget(RepaintBoundary(key: key, child: ScooterApp(d)));
       await tester.pumpAndSettle();
@@ -431,7 +434,7 @@ void main() {
       final plainKeyHex = 'cd' * 32;
       final peripheral = Peripheral(owner: OwnerKey.plain(plainKeyHex));
       final radio = FakeRadio(peripheral: peripheral);
-      final vault = MemoryVault();
+      final vault = classic();
       final d = Dashboard(radio: radio, vault: vault);
       final driver = FakeXiaomiDriver(
         result: [
@@ -500,7 +503,7 @@ void main() {
       final plainKeyHex = 'ef' * 32;
       final peripheral = Peripheral(owner: OwnerKey.plain(plainKeyHex));
       final radio = FakeRadio(peripheral: peripheral);
-      final vault = MemoryVault();
+      final vault = classic();
       final d = Dashboard(radio: radio, vault: vault);
       final driver = FakeXiaomiDriver(waitForever: true);
 
@@ -572,7 +575,7 @@ void main() {
         );
       });
 
-      final d = Dashboard(vault: MemoryVault());
+      final d = Dashboard(vault: classic());
       tester.view.devicePixelRatio = 1;
       tester.view.physicalSize = const Size(390, 820);
       addTearDown(tester.view.resetPhysicalSize);
