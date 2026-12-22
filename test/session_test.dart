@@ -227,7 +227,7 @@ class MemoryVault extends Vault {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  test('pairing is read only, one tap uses same session, blocks duplicate taps and closes', () async {
+  test('pairing is read only, consecutive lock/unlock reuse same foreground session, blocks duplicate taps and closes on background', () async {
     final radio = FakeRadio(), vault = MemoryVault();
     final d = Dashboard(radio: radio, vault: vault)..select = (_) async => null;
     await d.start();
@@ -236,16 +236,60 @@ void main() {
     expect(d.data, (locked: false, battery: 82, range: 60.5, total: 60.5));
     expect(vault.saved?.id, 'local-test-1234');
     expect(radio.peripheral.writes, 0);
+
+    // First action + duplicate tap while busy: only one write, same BLE session.
     await Future.wait([d.run(desired: true), d.run(desired: false)]);
     expect(d.error, isNull);
     expect(d.data?.locked, true);
     expect(radio.scans, 1);
     expect(radio.peripheral.writes, 1);
+    expect(radio.peripheral.closed, false);
+
+    // Follow-up unlock reuses the warm session without re-scanning.
+    await d.run(desired: false);
+    expect(d.error, isNull);
+    expect(d.data?.locked, false);
+    expect(radio.scans, 1);
+    expect(radio.peripheral.writes, 2);
+    expect(radio.peripheral.closed, false);
+
+    // Leaving the app immediately closes the BLE session.
+    d.background();
+    await d.release();
     expect(radio.peripheral.closed, true);
+
     await d.forget();
     expect(vault.saved, isNull);
     expect(d.data, isNull);
   });
+
+  test(
+    'reconnects automatically if warm session drops before motor write',
+    () async {
+      var first = Peripheral(owner: fixturePlainOwner);
+      final second = Peripheral(owner: fixturePlainOwner);
+      var connects = 0;
+      final radio = _TwoStepRadio(
+        onConnect: () => connects++ == 0 ? first : second,
+      );
+      final vault = MemoryVault();
+      final d = Dashboard(radio: radio, vault: vault)
+        ..select = (_) async => null;
+      await d.start();
+      await d.run(setup: fixturePlainOwner);
+      expect(connects, 1);
+      expect(first.closed, false);
+
+      // Simulate scooter dropping the warm BLE link before the user taps Lock.
+      await first.close();
+      await d.run(desired: true);
+      expect(d.error, isNull);
+      expect(d.data?.locked, true);
+      expect(connects, 2);
+      expect(second.writes, 1);
+      await d.release();
+    },
+  );
 
   test('plain LTMK (encrypt_type 0) authenticates without PIN, supports MTU 242 single-frame pubkey and saves MAC', () async {
     final peripheral = Peripheral(owner: fixturePlainOwner, dmtu: 242);
@@ -302,4 +346,18 @@ void main() {
     );
     expect(peripheral.writes, 1);
   });
+}
+
+class _TwoStepRadio extends Radio {
+  _TwoStepRadio({required this.onConnect});
+  final Link Function() onConnect;
+
+  @override
+  Future<String> find(
+    String? expected,
+    Future<String?> Function(List<String>) select,
+  ) async => 'local-test-1234';
+
+  @override
+  Future<Link> connect(String id) async => onConnect();
 }

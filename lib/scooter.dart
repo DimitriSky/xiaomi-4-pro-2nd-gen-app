@@ -143,8 +143,11 @@ class Dashboard extends ChangeNotifier {
   KeyFormat? savedFormat;
   bool loading = true, demo = false, foreground = true;
   int _generation = 0;
-  // Keep only a short, foreground-only session after a status read. The next
-  // tap can check the motor immediately without a second scan and login.
+  // Keep the authenticated BLE session alive while the app stays in the
+  // foreground so consecutive lock/unlock/refresh actions run immediately
+  // without re-scanning or repeating the ECDH handshake. Always released
+  // immediately in background() so the scooter's single BLE slot stays free.
+  static const _warmTimeout = Duration(minutes: 3);
   Session? _warm;
   Timer? _expiry;
   Future<void> _closing = Future.value();
@@ -154,6 +157,12 @@ class Dashboard extends ChangeNotifier {
     _warm = null;
     if (previous != null) _closing = previous.link.close();
     return _closing;
+  }
+
+  void _keepWarm(Session session) {
+    _expiry?.cancel();
+    _warm = session;
+    _expiry = Timer(_warmTimeout, release);
   }
 
   Snapshot? data;
@@ -248,22 +257,11 @@ class Dashboard extends ChangeNotifier {
     Link? link;
     bool sent = false;
     error = null;
-    _stage('Looking for your scooter…');
     try {
       _expiry?.cancel();
-      final cached = _warm;
-      late final Session session;
-      late final String id;
-      String? resolvedMac;
-      if (desired != null &&
-          setup == null &&
-          cached != null &&
-          device != null) {
-        _warm = null;
-        session = cached;
-        id = device!;
-        link = session.link;
-      } else {
+
+      Future<({Session session, String id, String? mac})> openFresh() async {
+        _stage('Looking for your scooter…');
         await release();
         final profile = setup == null ? await vault.read() : null;
         final owner = setup ?? profile?.key;
@@ -280,10 +278,15 @@ class Dashboard extends ChangeNotifier {
           ..targetMac = targetMac
           ..lastDiscovered = null
           ..selectDiscovered = selectScooter;
+        final String foundId;
+        final String? foundMac;
         try {
-          id = await radio.find(setup != null ? null : profile?.id, select);
-          resolvedMac =
-              radio.lastDiscovered?.mac ?? targetMac ?? normalizeMac(id);
+          foundId = await radio.find(
+            setup != null ? null : profile?.id,
+            select,
+          );
+          foundMac =
+              radio.lastDiscovered?.mac ?? targetMac ?? normalizeMac(foundId);
         } finally {
           radio.targetMac = null;
         }
@@ -291,66 +294,113 @@ class Dashboard extends ChangeNotifier {
           throw const Trouble('Scan interrupted. Tap refresh to reconnect.');
         }
         _stage('Connecting…');
-        link = await radio.connect(id);
-        session = Session(link);
+        final openedLink = await radio.connect(foundId);
+        link = openedLink;
+        final openedSession = Session(openedLink);
         _stage('Verifying your key…');
-        await session.authenticate(owner);
+        await openedSession.authenticate(owner);
+        return (session: openedSession, id: foundId, mac: foundMac);
       }
-      _stage('Checking motor…');
-      if (desired != null) {
-        final locked = await applyLock(
-          session,
-          desired,
-          foreground: active,
-          writing: () {
-            sent = true;
-            _stage(desired ? 'Locking motor…' : 'Unlocking motor…');
-          },
-        );
-        data = (
-          locked: locked,
-          battery: data?.battery,
-          range: data?.range,
-          total: data?.total,
-        );
+
+      final cached = _warm;
+      final canReuse = setup == null && cached != null && device != null;
+      late Session session;
+      late String id;
+      String? resolvedMac;
+      var reused = false;
+      if (canReuse) {
+        _warm = null;
+        session = cached;
+        id = device!;
+        link = session.link;
+        reused = true;
       } else {
-        final locked = await lockState(session);
-        if (setup != null) {
-          final cleanName = (setupName != null && setupName.trim().isNotEmpty)
-              ? setupName.trim()
-              : null;
-          await vault.save(
-            Profile(id, setup, mac: resolvedMac, name: cleanName),
+        final fresh = await openFresh();
+        session = fresh.session;
+        id = fresh.id;
+        resolvedMac = fresh.mac;
+      }
+
+      Future<void> executeOn(Session activeSession) async {
+        _stage('Checking motor…');
+        if (desired != null) {
+          final locked = await applyLock(
+            activeSession,
+            desired,
+            foreground: active,
+            writing: () {
+              sent = true;
+              _stage(desired ? 'Locking motor…' : 'Unlocking motor…');
+            },
           );
-          device = id;
-          scooterMac = resolvedMac;
-          scooterName = cleanName;
-          savedFormat = setup.format;
-        }
-        _stage('Reading battery & range…');
-        List<int>? battery;
-        double? range, total;
-        try {
-          battery = await session.read(Field.battery);
-          range = distance(await session.read(Field.range));
-          total = distance(await session.read(Field.total));
           if (active()) {
-            _warm = session;
+            _keepWarm(activeSession);
             link = null;
-            _expiry = Timer(const Duration(seconds: 20), release);
           }
-        } catch (_) {
-          // A missing optional reading does not invalidate the motor read.
-          error = 'Some telemetry is unavailable. Motor status was verified.';
+          data = (
+            locked: locked,
+            battery: data?.battery,
+            range: data?.range,
+            total: data?.total,
+          );
+        } else {
+          final locked = await lockState(activeSession);
+          if (setup != null) {
+            final cleanName = (setupName != null && setupName.trim().isNotEmpty)
+                ? setupName.trim()
+                : null;
+            await vault.save(
+              Profile(id, setup, mac: resolvedMac, name: cleanName),
+            );
+            device = id;
+            scooterMac = resolvedMac;
+            scooterName = cleanName;
+            savedFormat = setup.format;
+          }
+          _stage('Reading battery & range…');
+          List<int>? battery;
+          double? range, total;
+          try {
+            battery = await activeSession.read(Field.battery);
+            range = distance(await activeSession.read(Field.range));
+            total = distance(await activeSession.read(Field.total));
+            if (active()) {
+              _keepWarm(activeSession);
+              link = null;
+            }
+          } catch (_) {
+            // A missing optional reading does not invalidate the motor read.
+            error = 'Some telemetry is unavailable. Motor status was verified.';
+          }
+          data = (
+            locked: locked,
+            battery: battery?.length == 1 && battery!.first <= 100
+                ? battery.first
+                : null,
+            range: range,
+            total: total,
+          );
         }
-        data = (
-          locked: locked,
-          battery: battery?.length == 1 && battery!.first <= 100
-              ? battery.first
-              : null,
-          range: range,
-          total: total,
-        );
+      }
+
+      try {
+        await executeOn(session);
+      } catch (e) {
+        // If a previously warm BLE link dropped before any write was sent,
+        // transparently reconnect once and run the operation cleanly.
+        if (reused && !sent && active()) {
+          try {
+            await link?.close();
+          } catch (_) {}
+          link = null;
+          final fresh = await openFresh();
+          session = fresh.session;
+          id = fresh.id;
+          resolvedMac = fresh.mac;
+          await executeOn(session);
+        } else {
+          rethrow;
+        }
       }
       updated = DateTime.now();
       await _widget(data!.locked);

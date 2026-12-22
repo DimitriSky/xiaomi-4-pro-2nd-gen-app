@@ -350,14 +350,18 @@ class _Gatt implements Link {
     // Performing a read on the unauthenticated FE95 version characteristic
     // acts as a FIFO barrier behind all queued CCCD descriptor writes on
     // Android/RxAndroidBle, ensuring notifications are ready before 0xA4.
+    var barrierPassed = false;
     if (versionChar != null) {
       try {
         await versionChar.read().timeout(const Duration(seconds: 3));
+        barrierPassed = true;
       } catch (_) {
         /* Some firmware revisions omit or restrict 0x0004; settle delay covers it. */
       }
     }
-    await Future<void>.delayed(const Duration(milliseconds: 400));
+    await Future<void>.delayed(
+      Duration(milliseconds: barrierPassed ? 100 : 400),
+    );
     if (_offline) throw _lost;
   }
 
