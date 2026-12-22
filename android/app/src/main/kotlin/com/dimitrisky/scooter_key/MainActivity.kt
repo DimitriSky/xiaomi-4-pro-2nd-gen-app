@@ -34,6 +34,7 @@ private fun Context.shortcut() = PendingIntent.getActivity(
 
 class MainActivity : FlutterActivity() {
     private var oauthChannel: MethodChannel? = null
+    private var tactileFeedback: TactileFeedback? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -41,6 +42,8 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
+        tactileFeedback?.dispose()
+        tactileFeedback = null
         try {
             stopService(Intent(this, SignInKeepAliveService::class.java))
         } catch (_: Throwable) {}
@@ -95,6 +98,10 @@ class MainActivity : FlutterActivity() {
             }
         }
         deliverOAuthIntent(intent)
+        val feedback = TactileFeedback(this)
+        tactileFeedback = feedback
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "scooter/feedback")
+            .setMethodCallHandler(feedback)
     }
 
     override fun onNewIntent(intent: Intent) {

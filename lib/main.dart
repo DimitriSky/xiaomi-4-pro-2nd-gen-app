@@ -7,8 +7,10 @@ import 'package:url_launcher/url_launcher.dart';
 
 import 'art.dart';
 import 'bluetooth.dart';
+import 'feedback.dart';
 import 'protocol.dart';
 import 'scooter.dart';
+import 'unlock_slider.dart';
 import 'xiaomi_auth.dart';
 
 void main() {
@@ -225,13 +227,15 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                             ),
                             if (d.demo)
                               TextButton(
-                                onPressed: d.preview,
+                                onPressed: Tactile.button(d.preview),
                                 child: const Text('Exit demo'),
                               )
                             else
                               IconButton.filledTonal(
                                 tooltip: 'Key settings',
-                                onPressed: d.busy ? null : openAdvancedSetup,
+                                onPressed: d.busy
+                                    ? null
+                                    : Tactile.button(openAdvancedSetup),
                                 style: IconButton.styleFrom(
                                   backgroundColor: panel,
                                 ),
@@ -348,7 +352,9 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                                       ),
                                     ),
                                     IconButton(
-                                      onPressed: d.busy ? null : () => d.run(),
+                                      onPressed: d.busy
+                                          ? null
+                                          : Tactile.button(() => d.run()),
                                       tooltip: 'Refresh status',
                                       icon: d.busy
                                           ? const SizedBox.square(
@@ -448,7 +454,9 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                               ),
                             if (!connected) ...[
                               FilledButton.icon(
-                                onPressed: d.busy ? null : openXiaomiSignIn,
+                                onPressed: d.busy
+                                    ? null
+                                    : Tactile.button(openXiaomiSignIn),
                                 icon: const Icon(Icons.login_rounded),
                                 label: Text(
                                   d.busy
@@ -464,14 +472,16 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                                   TextButton(
                                     onPressed: d.busy
                                         ? null
-                                        : openAdvancedSetup,
+                                        : Tactile.button(openAdvancedSetup),
                                     child: const Text(
                                       'Advanced setup',
                                       style: TextStyle(color: paper),
                                     ),
                                   ),
                                   TextButton(
-                                    onPressed: d.busy ? null : d.preview,
+                                    onPressed: d.busy
+                                        ? null
+                                        : Tactile.button(d.preview),
                                     child: const Text(
                                       'Try demo mode',
                                       style: TextStyle(color: muted),
@@ -482,31 +492,35 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                             ] else ...[
                               if (locked == null)
                                 FilledButton.icon(
-                                  onPressed: d.busy ? null : () => d.run(),
+                                  onPressed: d.busy
+                                      ? null
+                                      : Tactile.button(() => d.run()),
                                   icon: const Icon(Icons.bluetooth_rounded),
                                   label: Text(
                                     d.busy ? 'Reading status…' : 'Reconnect',
                                   ),
                                 )
+                              else if (locked)
+                                UnlockSlider(
+                                  busy: d.busy,
+                                  onConfirm: d.busy
+                                      ? null
+                                      : () => d.run(desired: false),
+                                )
                               else
                                 FilledButton.icon(
                                   onPressed: d.busy
                                       ? null
-                                      : () => d.run(desired: !locked),
+                                      : Tactile.button(
+                                          () => d.run(desired: true),
+                                          pulse: Pulse.firm,
+                                        ),
                                   style: FilledButton.styleFrom(
                                     backgroundColor: accent,
                                   ),
-                                  icon: Icon(
-                                    locked
-                                        ? Icons.lock_open_rounded
-                                        : Icons.lock_outline_rounded,
-                                  ),
+                                  icon: const Icon(Icons.lock_outline_rounded),
                                   label: Text(
-                                    d.busy
-                                        ? 'Please wait…'
-                                        : locked
-                                        ? 'Unlock motor'
-                                        : 'Lock motor',
+                                    d.busy ? 'Please wait…' : 'Lock motor',
                                   ),
                                 ),
                               Padding(
@@ -810,14 +824,14 @@ class _XiaomiSignInScreenState extends State<XiaomiSignInScreen> {
                           if (_qrSession != null) ...[
                             const SizedBox(height: 10),
                             OutlinedButton.icon(
-                              onPressed: _reopenBrowser,
+                              onPressed: Tactile.button(_reopenBrowser),
                               icon: const Icon(Icons.open_in_browser_rounded),
                               label: const Text('Open Xiaomi sign-in page'),
                             ),
                           ],
                           const SizedBox(height: 6),
                           TextButton(
-                            onPressed: _cancelSignIn,
+                            onPressed: Tactile.button(_cancelSignIn),
                             child: const Text('Cancel sign-in'),
                           ),
                         ],
@@ -825,7 +839,7 @@ class _XiaomiSignInScreenState extends State<XiaomiSignInScreen> {
                     )
                   else
                     FilledButton.icon(
-                      onPressed: _startBrowserSignIn,
+                      onPressed: Tactile.button(_startBrowserSignIn),
                       icon: const Icon(Icons.open_in_browser_rounded),
                       label: const Text('Continue in browser'),
                     ),
@@ -1021,7 +1035,7 @@ class _XiaomiSignInScreenState extends State<XiaomiSignInScreen> {
                     ],
                     const SizedBox(height: 16),
                     FilledButton.icon(
-                      onPressed: _connectSelected,
+                      onPressed: Tactile.button(_connectSelected),
                       icon: const Icon(Icons.bluetooth_searching_rounded),
                       label: const Text('Verify & connect'),
                     ),
@@ -1058,12 +1072,12 @@ class _XiaomiSignInScreenState extends State<XiaomiSignInScreen> {
                     runSpacing: 8,
                     children: [
                       OutlinedButton.icon(
-                        onPressed: _loadImportedData,
+                        onPressed: Tactile.button(_loadImportedData),
                         icon: const Icon(Icons.check_circle_outline_rounded),
                         label: const Text('Load scooter data'),
                       ),
                       TextButton.icon(
-                        onPressed: _pasteClipboard,
+                        onPressed: Tactile.button(_pasteClipboard),
                         icon: const Icon(Icons.content_paste_rounded, size: 18),
                         label: const Text('Paste clipboard'),
                       ),
@@ -1071,7 +1085,7 @@ class _XiaomiSignInScreenState extends State<XiaomiSignInScreen> {
                   ),
                   const SizedBox(height: 14),
                   TextButton.icon(
-                    onPressed: _switchToAdvanced,
+                    onPressed: Tactile.button(_switchToAdvanced),
                     icon: const Icon(Icons.tune_rounded, size: 18),
                     label: const Text('Advanced setup (manual BLE key)'),
                   ),
@@ -1279,7 +1293,7 @@ class _SetupState extends State<Setup> {
                   FilledButton.icon(
                     icon: const Icon(Icons.bluetooth_searching),
                     label: const Text('Verify & connect'),
-                    onPressed: () {
+                    onPressed: Tactile.button(() {
                       final cleanKey = key.text.replaceAll(RegExp(r'\s'), '');
                       final rawMac = mac.text.trim();
                       final parsedMac = rawMac.isEmpty
@@ -1307,10 +1321,10 @@ class _SetupState extends State<Setup> {
                         mac: parsedMac,
                         name: d.scooterName,
                       ));
-                    },
+                    }),
                   ),
                   TextButton(
-                    onPressed: openAppSettings,
+                    onPressed: Tactile.button(openAppSettings),
                     child: const Text('Open app permissions'),
                   ),
                   if (d.paired)

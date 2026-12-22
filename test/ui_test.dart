@@ -9,6 +9,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:scooter_key/main.dart';
 import 'package:scooter_key/protocol.dart';
 import 'package:scooter_key/scooter.dart';
+import 'package:scooter_key/unlock_slider.dart';
 import 'package:scooter_key/xiaomi_auth.dart';
 
 import 'session_test.dart' show FakeRadio, MemoryVault, Peripheral;
@@ -118,11 +119,26 @@ void main() {
       await capture('welcome');
       await tap('Try demo mode');
       expect(find.text('Locked'), findsOneWidget);
+      expect(find.text('Slide to unlock'), findsOneWidget);
       await capture('dashboard');
-      await tap('Unlock motor');
+
+      // Slide to unlock motor.
+      final slider = find.byType(UnlockSlider);
+      await tester.ensureVisible(slider);
+      await tester.pumpAndSettle();
+      final track = tester.getRect(slider);
+      final handleStart = Offset(track.left + 32, track.center.dy);
+      final drag = await tester.startGesture(handleStart);
+      await drag.moveBy(Offset(track.width - 48, 0));
+      await tester.pump();
+      await drag.up();
+      await tester.pumpAndSettle();
+
       expect(find.text('Unlocked'), findsOneWidget);
+      // Lock motor remains a regular button.
       await tap('Lock motor');
       expect(d.data!.locked, true);
+      expect(find.text('Slide to unlock'), findsOneWidget);
       await tap('Exit demo');
       expect(d.data, isNull);
       await tap('Advanced setup');
@@ -250,6 +266,134 @@ void main() {
       expect(d.scooterName, 'Imported 4 Pro');
       expect(vault.saved?.key.format, KeyFormat.plain);
       await d.release();
+    },
+  );
+
+  testWidgets(
+    'UnlockSlider cancels below threshold, unlocks past threshold, and plays magnetic sounds & haptics',
+    variant: TargetPlatformVariant.only(TargetPlatform.android),
+    (tester) async {
+      final calls = <MethodCall>[];
+      final haptics = <MethodCall>[];
+      const feedbackChannel = MethodChannel('scooter/feedback');
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        feedbackChannel,
+        (call) async {
+          calls.add(call);
+          return null;
+        },
+      );
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        (call) async {
+          if (call.method == 'HapticFeedback.vibrate') haptics.add(call);
+          return null;
+        },
+      );
+      addTearDown(() {
+        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          feedbackChannel,
+          null,
+        );
+        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          SystemChannels.platform,
+          null,
+        );
+      });
+
+      final d = Dashboard(vault: EmptyVault());
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(390, 820);
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await tester.pumpWidget(ScooterApp(d));
+      await tester.pumpAndSettle();
+
+      await tester.ensureVisible(find.text('Try demo mode'));
+      await tester.tap(find.text('Try demo mode'));
+      await tester.pumpAndSettle();
+      expect(d.data!.locked, true);
+
+      // Button click produced magnetic stage sound + haptic.
+      expect(
+        calls.any(
+          (c) => c.method == 'sound' && (c.arguments as Map)['kind'] == 'stage',
+        ),
+        isTrue,
+      );
+      expect(haptics, isNotEmpty);
+      calls.clear();
+      haptics.clear();
+
+      // Short drag (< 70%) springs back without unlocking and plays touch + land.
+      final slider = find.byType(UnlockSlider);
+      final track = tester.getRect(slider);
+      final shortDrag = await tester.startGesture(
+        Offset(track.left + 32, track.center.dy),
+      );
+      await shortDrag.moveBy(Offset(track.width * 0.35, 0));
+      await tester.pump(const Duration(milliseconds: 50));
+      await shortDrag.up();
+      await tester.pumpAndSettle();
+
+      expect(d.data!.locked, true);
+      expect(
+        calls.any(
+          (c) => c.method == 'sound' && (c.arguments as Map)['kind'] == 'touch',
+        ),
+        isTrue,
+      );
+      expect(
+        calls.any(
+          (c) => c.method == 'sound' && (c.arguments as Map)['kind'] == 'tick',
+        ),
+        isTrue,
+      );
+      expect(
+        calls.any(
+          (c) => c.method == 'sound' && (c.arguments as Map)['kind'] == 'land',
+        ),
+        isTrue,
+      );
+
+      // Full drag past 70% arms (snap), commits (win + confirmUnlock), and unlocks.
+      calls.clear();
+      final fullDrag = await tester.startGesture(
+        Offset(track.left + 32, track.center.dy),
+      );
+      await fullDrag.moveBy(Offset(track.width * 0.45, 0));
+      await tester.pump(const Duration(milliseconds: 40));
+      await fullDrag.moveBy(Offset(track.width * 0.45, 0));
+      await tester.pump(const Duration(milliseconds: 40));
+      await fullDrag.up();
+      await tester.pumpAndSettle();
+
+      expect(d.data!.locked, false);
+      expect(
+        calls.any(
+          (c) => c.method == 'sound' && (c.arguments as Map)['kind'] == 'snap',
+        ),
+        isTrue,
+      );
+      expect(
+        calls.any(
+          (c) => c.method == 'sound' && (c.arguments as Map)['kind'] == 'win',
+        ),
+        isTrue,
+      );
+      expect(calls.any((c) => c.method == 'confirmUnlock'), isTrue);
+
+      // Regular Lock motor button plays stage sound and locks again.
+      calls.clear();
+      await tester.tap(find.text('Lock motor'));
+      await tester.pumpAndSettle();
+      expect(d.data!.locked, true);
+      expect(
+        calls.any(
+          (c) => c.method == 'sound' && (c.arguments as Map)['kind'] == 'stage',
+        ),
+        isTrue,
+      );
     },
   );
 }
