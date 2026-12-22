@@ -374,12 +374,12 @@ class Session {
         ? hello[5] - 2
         : _specChunk;
     await link.send(login, [0, 0, 5, ...hello.sublist(3, 6)]);
-    await delay(const Duration(milliseconds: 300));
+    await delay(const Duration(milliseconds: 600));
     link.drain(login);
     link.drain(control);
     final exchange = Exchange.create();
     await link.send(control, [32, 0, 0, 0]);
-    await delay(const Duration(milliseconds: 120));
+    await delay(const Duration(milliseconds: 200));
     await _sendParcel(3, exchange.publicKey, chunkSize: loginChunk);
     final h = await _next();
     require(h.length >= 6 && word(h) == 0 && h[2] == 0 && h[3] == 3);
@@ -422,7 +422,7 @@ class Session {
     for (final i in [0, 1]) {
       await link.send(mcu, [i, 0]);
       try {
-        await link.receive(mcu, const Duration(milliseconds: 400));
+        await link.receive(mcu, const Duration(seconds: 3));
       } on TimeoutException {
         /* optional controller info */
       }
@@ -447,7 +447,7 @@ class Session {
         ...le(seq),
         ...data.skip(_specChunk * (seq - 1)).take(_specChunk),
       ]);
-      await delay(const Duration(milliseconds: 15));
+      await delay(const Duration(milliseconds: 30));
     }
 
     while (timer.elapsedMilliseconds < 5000) {
