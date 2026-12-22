@@ -5,14 +5,23 @@ import 'dart:convert';
 import 'dart:math';
 import 'dart:typed_data';
 
-import 'package:flutter/foundation.dart' show listEquals;
+import 'package:flutter/foundation.dart' show listEquals, debugPrint;
 import 'package:pointycastle/export.dart';
+
+// Opt-in diagnostic builds record durations only, never identifiers or frames.
+void bleTiming(String event) {
+  if (const bool.fromEnvironment('BLE_TIMINGS')) debugPrint('SKtiming $event');
+}
 
 class Trouble implements Exception {
   final String message;
   const Trouble(this.message);
   @override
   String toString() => message;
+}
+
+class LinkLost extends Trouble {
+  const LinkLost() : super('Connection lost. Move closer and refresh.');
 }
 
 class AuthRejectedTrouble extends Trouble {
@@ -296,8 +305,43 @@ enum Field {
   }
 }
 
+/// Consume SPEC notifications as they arrive, even between transactions.
+/// The scooter waits for ready/done on unsolicited changes as well as replies.
+/// Only whole messages enter the read queue, so draining stale replies cannot
+/// discard a partial frame or strand the sender waiting for an ACK.
+class SpecInbox {
+  final _parts = <int, List<int>>{};
+  int _count = 0;
+
+  List<int>? accept(List<int> packet, void Function(List<int>) acknowledge) {
+    if (packet.length < 3) return null;
+    final seq = word(packet);
+    if (seq == 0) {
+      if (packet[2] != 0) return packet;
+      require(packet.length >= 5);
+      final n = packet.length == 5 ? packet[4] : word(packet, 4);
+      require(n > 0 && n <= 32);
+      _count = n;
+      _parts.clear();
+      acknowledge(Session.ready);
+      return null;
+    }
+    if (_count == 0) return null;
+    require(seq <= _count && packet.length <= Session._maxPacketBytes);
+    _parts[seq] = packet.sublist(2);
+    if (_parts.length != _count) return null;
+    final complete = [1, 0, for (int i = 1; i <= _count; i++) ..._parts[i]!];
+    _count = 0;
+    _parts.clear();
+    acknowledge(Session.done);
+    return complete;
+  }
+}
+
 abstract interface class Link {
   Future<void> send(int channel, List<int> frame);
+
+  /// SPEC receives control frames or complete messages from [SpecInbox].
   Future<List<int>> receive(int channel, Duration timeout);
   void drain(int channel);
   Future<void> close();
@@ -439,25 +483,25 @@ class Session {
   Future<List<int>> _transfer(
     List<int> frame, {
     required bool Function(List<int>) accept,
+    Duration timeout = const Duration(seconds: 5),
   }) async {
     final data = _keys.seal(_counter++, frame);
     final chunks = (data.length + _specChunk - 1) ~/ _specChunk;
     link.drain(rx);
     await link.send(tx, [0, 0, 0, 0, ...le(chunks)]);
     final timer = Stopwatch()..start();
-    final parts = <int, List<int>>{};
-    var count = 0, sent = false;
+    var sent = false;
     Future<void> sendChunk(int seq) async {
       require(seq > 0 && seq <= chunks);
       await link.send(tx, [
         ...le(seq),
         ...data.skip(_specChunk * (seq - 1)).take(_specChunk),
       ]);
-      await delay(const Duration(milliseconds: 30));
+      if (seq < chunks) await delay(const Duration(milliseconds: 30));
     }
 
-    while (timer.elapsedMilliseconds < 5000) {
-      final remaining = const Duration(seconds: 5) - timer.elapsed;
+    while (timer.elapsed < timeout) {
+      final remaining = timeout - timer.elapsed;
       if (remaining <= Duration.zero) break;
       final msg = await link.receive(rx, remaining);
       if (msg.length < 3) continue;
@@ -473,38 +517,13 @@ class Session {
           for (int i = 4; i < msg.length; i += 2) {
             await sendChunk(word(msg, i));
           }
-        } else if (msg[2] == 0) {
-          require(msg.length >= 5);
-          final incomingCount = msg.length == 5 ? msg[4] : word(msg, 4);
-          require(incomingCount > 0 && incomingCount <= 32);
-          count = incomingCount;
-          parts.clear();
-          await link.send(rx, ready);
         }
-        // Any other control/event notification on SPEC is safely ignored.
-      } else if (count > 0) {
-        require(
-          seq <= count && msg.length > 2 && msg.length <= _maxPacketBytes,
-        );
-        parts[seq] = msg.sublist(2);
-        if (parts.length == count) {
-          await link.send(rx, done);
-          final assembled = [for (int n = 1; n <= count; n++) ...parts[n]!];
-          parts.clear();
-          count = 0;
-          Uint8List plain;
-          try {
-            plain = _keys.unseal(assembled);
-          } catch (_) {
-            if (!sent) continue;
-            rethrow;
-          }
-          if (accept(plain)) {
-            return plain;
-          }
-          // Unsolicited property push or stale response to a prior tid; keep waiting.
-        }
+        continue;
       }
+      if (!sent || seq != 1) continue;
+      final plain = _keys.unseal(msg.sublist(2));
+      if (accept(plain)) return plain;
+      // Ignore unsolicited property reports and stale transaction IDs.
     }
     throw TimeoutException('No response');
   }
@@ -513,15 +532,19 @@ class Session {
   Future<List<int>?> read(Field f) async {
     for (var attempt = 0; attempt < 2; attempt++) {
       final tid = _nextTid();
+      final elapsed = Stopwatch()..start();
       try {
         final reply = await _transfer(
           f.requestFor(tid: tid),
+          timeout: const Duration(milliseconds: 1100),
           accept: (plain) => f.matchesReply(plain, tid: tid),
         );
+        bleTiming('read ${f.name} ${elapsed.elapsedMilliseconds}ms');
         return f.parse(reply, tid: tid);
       } on TimeoutException {
+        bleTiming('timeout ${f.name} ${elapsed.elapsedMilliseconds}ms');
         if (attempt == 1) rethrow;
-        await delay(const Duration(milliseconds: 200));
+        await delay(const Duration(milliseconds: 65));
       }
     }
     throw TimeoutException('No response');

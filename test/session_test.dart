@@ -32,8 +32,12 @@ class Peripheral implements Link {
   bool charging = true;
   int writes = 0, requests = 0, readTransfers = 0;
 
-  void push(int ch, List<int> data) =>
-      queues.putIfAbsent(ch, Queue.new).add(data);
+  final inbox = SpecInbox();
+  final acks = <List<int>>[];
+  void push(int ch, List<int> data) {
+    final value = ch == Session.rx ? inbox.accept(data, acks.add) : data;
+    if (value != null) queues.putIfAbsent(ch, Queue.new).add(value);
+  }
 
   @override
   void drain(int ch) => queues[ch]?.clear();
@@ -78,7 +82,7 @@ class Peripheral implements Link {
 
   @override
   Future<void> send(int ch, List<int> data) async {
-    expectSync(closed, false);
+    if (closed) throw const LinkLost();
     if (ch == Session.control) {
       if (data.first == 164) {
         push(Session.login, [0, 0, 4, 0, 8, dmtu]);
@@ -242,6 +246,71 @@ class MemoryVault extends Vault {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  test(
+    'ACK an idle push even when a new transaction drains the queue mid-message',
+    () {
+      final p = Peripheral();
+      p.push(Session.rx, [0, 0, 0, 0, 2, 0]);
+      expect(p.acks, [Session.ready]);
+      p.push(Session.rx, [2, 0, 8]);
+      p.drain(Session.rx);
+      p.push(Session.rx, [1, 0, 7]);
+      expect(p.acks, [Session.ready, Session.done]);
+      expect(p.queues[Session.rx]!.single, [1, 0, 7, 8]);
+      p.drain(Session.rx);
+      p.push(Session.rx, [0, 0, 0, 0, 1]);
+      p.push(Session.rx, [1, 0, 9]);
+      expect(p.acks, [
+        Session.ready,
+        Session.done,
+        Session.ready,
+        Session.done,
+      ]);
+      expect(p.queues[Session.rx]!.single, [1, 0, 9]);
+      expect(
+        () => p.push(Session.rx, [0, 0, 0, 0, 33, 0]),
+        throwsA(isA<Trouble>()),
+      );
+    },
+  );
+
+  test(
+    'two verified changes with idle pushes in between never need another scan',
+    () async {
+      final radio = FakeRadio();
+      final d = Dashboard(radio: radio, vault: MemoryVault())
+        ..select = (_) async => null;
+      await d.start();
+      await d.run(setup: fixtureOwner);
+      final p = radio.peripheral;
+      for (final desired in [true, false]) {
+        await d.run(desired: desired);
+        expect(d.data?.locked, desired);
+        final acks = p.acks.length;
+        p._enqueueSpecEncrypted(p._deviceSideKeys(), [
+          14,
+          32,
+          0,
+          0,
+          3,
+          1,
+          1,
+          2,
+          0,
+          0,
+          0,
+          1,
+          0,
+          82,
+        ]);
+        expect(p.acks.skip(acks), [Session.ready, Session.done]);
+      }
+      expect(radio.scans, 1);
+      expect(p.writes, 2);
+      await d.release();
+    },
+  );
 
   test('pairing is read only, consecutive lock/unlock reuse same foreground session, blocks duplicate taps and closes on background', () async {
     final radio = FakeRadio(), vault = MemoryVault();

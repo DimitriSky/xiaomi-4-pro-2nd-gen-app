@@ -232,16 +232,32 @@ class Dashboard extends ChangeNotifier {
     return _closing;
   }
 
-  void _schedulePoll() {
+  int _pulses = 0;
+  // An idle GATT connection can outlive the scooter's SPEC session.
+  // Read one small property between telemetry rounds so it stays responsive.
+  void _schedulePoll({bool afterWrite = false}) {
     _pollTimer?.cancel();
     if (_warm == null) return;
-    _pollTimer = Timer(const Duration(seconds: 15), () async {
-      if (busy || _warm == null) return;
-      _polling = _poll(_warm!);
+    _pollTimer = Timer(
+      afterWrite
+          ? const Duration(milliseconds: 350)
+          : const Duration(seconds: 3),
+      () async {
+        if (busy || _warm == null) return;
+        await _startPoll(telemetry: !afterWrite && ++_pulses >= 4);
+      },
+    );
+  }
+
+  Future<void> _startPoll({required bool telemetry}) async {
+    if (_warm == null || busy || _polling != null) return;
+    _polling = _poll(_warm!, telemetry: telemetry);
+    try {
       await _polling;
+    } finally {
       _polling = null;
       if (!busy) _schedulePoll();
-    });
+    }
   }
 
   static const _telemetry = [
@@ -264,11 +280,29 @@ class Dashboard extends ChangeNotifier {
       total: distance(values[Field.total]),
     );
     stats = ChargeStats.decode(values);
+    _pulses = 0;
   }
 
-  Future<void> _poll(Session session) async {
+  Future<void> _poll(Session session, {required bool telemetry}) async {
     bool active() => session == _warm && !busy && (foreground || monitoring);
     try {
+      if (!telemetry) {
+        final locked = await lockState(session);
+        if (!active()) return;
+        final previous = data!;
+        updated = DateTime.now();
+        if (previous.locked != locked) {
+          data = (
+            locked: locked,
+            battery: previous.battery,
+            range: previous.range,
+            total: previous.total,
+          );
+          unawaited(_widget(locked));
+        }
+        notifyListeners();
+        return;
+      }
       final values = <Field, List<int>?>{};
       for (final field in _telemetry) {
         if (!active()) return;
@@ -276,11 +310,13 @@ class Dashboard extends ChangeNotifier {
       }
       if (!active()) return;
       _publish(data!.locked, values);
+      if (foreground) radio.boost(session.link);
       await _checkAlert();
       if (!foreground && !monitoring) await release();
     } catch (_) {
       if (session != _warm) return;
       await release();
+      if (busy) return;
       error = 'Live readings paused. Refresh to reconnect.';
     }
     notifyListeners();
@@ -393,7 +429,9 @@ class Dashboard extends ChangeNotifier {
     final generation = _generation;
     bool active() => foreground && _generation == generation;
     Link? link;
-    bool sent = false;
+    bool sent = false, fetchStats = false;
+    final elapsed = Stopwatch()..start();
+    bleTiming('begin ${desired == null ? 'refresh' : 'motor'}');
     error = null;
     try {
       _pollTimer?.cancel();
@@ -401,10 +439,11 @@ class Dashboard extends ChangeNotifier {
         _stage('Checking connection…');
         await _polling;
         if (!active()) return;
+        error = null;
       }
 
       Future<({Session session, String id, String? mac})> openFresh() async {
-        _stage('Looking for your scooter…');
+        _stage('Connecting…');
         await release();
         final profile = setup == null ? await vault.read() : null;
         final owner = setup ?? profile?.key;
@@ -417,31 +456,41 @@ class Dashboard extends ChangeNotifier {
         final targetMac = setup != null
             ? normalizeMac(setupMac)
             : (profile?.mac ?? normalizeMac(profile?.id));
-        radio
-          ..targetMac = targetMac
-          ..lastDiscovered = null
-          ..selectDiscovered = selectScooter;
-        final String foundId;
-        final String? foundMac;
-        try {
-          foundId = await radio.find(
-            setup != null ? null : profile?.id,
-            select,
-          );
-          foundMac =
-              radio.lastDiscovered?.mac ?? targetMac ?? normalizeMac(foundId);
-        } finally {
-          radio.targetMac = null;
+        String foundId;
+        String? foundMac;
+        final direct = profile != null && active()
+            ? await radio.connectSaved(profile.id)
+            : null;
+        if (direct != null) {
+          link = direct;
+          foundId = profile!.id;
+          foundMac = targetMac;
+          bleTiming('direct ${elapsed.elapsedMilliseconds}ms');
+        } else {
+          if (!active()) throw const Trouble('Connection interrupted.');
+          _stage('Looking for your scooter…');
+          bleTiming('scan');
+          radio
+            ..targetMac = targetMac
+            ..lastDiscovered = null
+            ..selectDiscovered = selectScooter;
+          try {
+            foundId = await radio.find(profile?.id, select);
+            foundMac =
+                radio.lastDiscovered?.mac ?? targetMac ?? normalizeMac(foundId);
+          } finally {
+            radio.targetMac = null;
+          }
+          if (!active())
+            throw const Trouble('Scan interrupted. Tap refresh to reconnect.');
+          _stage('Connecting…');
+          link = await radio.connect(foundId);
         }
-        if (!active()) {
-          throw const Trouble('Scan interrupted. Tap refresh to reconnect.');
-        }
-        _stage('Connecting…');
-        final openedLink = await radio.connect(foundId);
-        link = openedLink;
-        final openedSession = Session(openedLink);
+        if (!active()) throw const Trouble('Connection interrupted.');
+        final openedSession = Session(link!);
         _stage('Verifying your key…');
         await openedSession.authenticate(owner);
+        bleTiming('authenticated ${elapsed.elapsedMilliseconds}ms');
         return (session: openedSession, id: foundId, mac: foundMac);
       }
 
@@ -500,25 +549,22 @@ class Dashboard extends ChangeNotifier {
             scooterName = cleanName;
             savedFormat = setup.format;
           }
-          _stage('Reading battery & range…');
-          final values = <Field, List<int>?>{};
-          try {
-            for (final field in _telemetry) {
-              if (!active()) break;
-              values[field] = await activeSession.read(field);
-            }
-            if (active()) {
-              _warm = activeSession;
-              link = null;
-            }
-          } catch (_) {
-            error = 'Some telemetry is unavailable. Motor status was verified.';
+          if (!active()) return;
+          if (setup != null) {
+            _alert = ChargeAlert();
+            data = null;
+            stats = const ChargeStats();
           }
-          if (active()) {
-            if (setup != null) _alert = ChargeAlert();
-            _publish(locked, values);
-            await _checkAlert();
-          }
+          // The motor is ready immediately. Yield the remaining reads to a tap.
+          data = (
+            locked: locked,
+            battery: data?.battery,
+            range: data?.range,
+            total: data?.total,
+          );
+          _warm = activeSession;
+          link = null;
+          fetchStats = true;
         }
       }
 
@@ -527,7 +573,13 @@ class Dashboard extends ChangeNotifier {
       } catch (e) {
         // If a previously warm BLE link dropped before any write was sent,
         // transparently reconnect once and run the operation cleanly.
-        if (reused && !sent && active()) {
+        if (reused &&
+            !sent &&
+            active() &&
+            (e is TimeoutException ||
+                e is PlatformException ||
+                e is LinkLost)) {
+          bleTiming('retry ${e.runtimeType} ${elapsed.elapsedMilliseconds}ms');
           try {
             await link?.close();
           } catch (_) {}
@@ -541,6 +593,8 @@ class Dashboard extends ChangeNotifier {
           rethrow;
         }
       }
+      if (!active() && !sent) return;
+      bleTiming('verified ${elapsed.elapsedMilliseconds}ms');
       updated = DateTime.now();
       await _widget(data!.locked);
       if (desired != null) unawaited(HapticFeedback.mediumImpact());
@@ -568,7 +622,11 @@ class Dashboard extends ChangeNotifier {
         await link?.close();
       } finally {
         _stage(null);
-        _schedulePoll();
+        if (fetchStats && active()) {
+          await _startPoll(telemetry: true);
+        } else {
+          _schedulePoll(afterWrite: sent);
+        }
       }
     }
   }

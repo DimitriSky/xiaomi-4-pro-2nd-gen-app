@@ -231,6 +231,30 @@ class Radio {
     return chosen.id;
   }
 
+  // Android can connect directly to the previously authenticated address.
+  // Never guess an address from a model, display name or partial identifier.
+  Future<Link?> connectSaved(String id) async {
+    if (!Platform.isAndroid || normalizeMac(id) != id) return null;
+    await _prepare();
+    final link = _Gatt();
+    try {
+      await link.open(_ble, id, timeout: const Duration(seconds: 4));
+      return link;
+    } catch (_) {
+      await link.close();
+      return null;
+    }
+  }
+
+  // RxAndroidBle queues GATT writes for two seconds during this request.
+  // Run it once in the idle window after the first telemetry batch.
+  void boost(Link link) {
+    if (link is! _Gatt) return;
+    final request = link._boost;
+    link._boost = null;
+    if (request != null) unawaited(request());
+  }
+
   Future<Link> connect(String id) async {
     final link = _Gatt();
     try {
@@ -243,18 +267,17 @@ class Radio {
   }
 }
 
-typedef _Packet = ({int source, List<int> data});
-
 class _Gatt implements Link {
   final _chars = <int, Characteristic>{};
-  final _queues = <int, Queue<_Packet>>{};
+  final _queues = <int, Queue<List<int>>>{};
   final _subs = <StreamSubscription<List<int>>>[];
   StreamSubscription<ConnectionStateUpdate>? _connection;
   Future<void> _writeQueue = Future<void>.value();
   bool _offline = false;
   Completer<void>? _waiting;
-  int _ackChannel = Session.rx;
-  static const _lost = Trouble('Connection lost. Move closer and refresh.');
+  final _inbox = SpecInbox();
+  Future<void> Function()? _boost;
+  static const _lost = LinkLost();
 
   void _wake() {
     _waiting?.complete();
@@ -266,7 +289,11 @@ class _Gatt implements Link {
     _wake();
   }
 
-  Future<void> open(FlutterReactiveBle ble, String id) async {
+  Future<void> open(
+    FlutterReactiveBle ble,
+    String id, {
+    Duration timeout = const Duration(seconds: 8),
+  }) async {
     final connected = Completer<void>();
     void lost() {
       _disconnect();
@@ -274,7 +301,7 @@ class _Gatt implements Link {
     }
 
     _connection = ble
-        .connectToDevice(id: id, connectionTimeout: const Duration(seconds: 8))
+        .connectToDevice(id: id, connectionTimeout: timeout)
         .listen(
           (s) {
             if (s.connectionState == DeviceConnectionState.connected &&
@@ -286,7 +313,7 @@ class _Gatt implements Link {
           onError: (Object _) => lost(),
           onDone: lost,
         );
-    await connected.future.timeout(const Duration(seconds: 10));
+    await connected.future.timeout(timeout + const Duration(seconds: 1));
     if (Platform.isAndroid) {
       try {
         await ble
@@ -336,12 +363,26 @@ class _Gatt implements Link {
           if (_offline) return;
           // Both SPEC characteristics may carry replies. ACK on the source.
           final key = ch == Session.tx ? Session.rx : ch;
+          List<int>? value = data;
+          if (key == Session.rx) {
+            try {
+              value = _inbox.accept(data, (ack) {
+                unawaited(
+                  send(ch, ack).catchError((Object _) => _disconnect()),
+                );
+              });
+            } on Trouble {
+              _disconnect();
+              return;
+            }
+            if (value == null) return;
+          }
           final queue = _queues.putIfAbsent(key, Queue.new);
           if (queue.length >= 64) {
             _disconnect();
             return;
           }
-          queue.add((source: ch, data: data));
+          queue.add(value);
           _wake();
         }, onError: (Object _) => _disconnect()),
       );
@@ -359,6 +400,14 @@ class _Gatt implements Link {
         /* Some firmware revisions omit or restrict 0x0004; settle delay covers it. */
       }
     }
+    if (Platform.isAndroid) {
+      _boost = () => ble
+          .requestConnectionPriority(
+            deviceId: id,
+            priority: ConnectionPriority.highPerformance,
+          )
+          .catchError((Object _) {});
+    }
     await Future<void>.delayed(const Duration(milliseconds: 400));
     if (_offline) throw _lost;
   }
@@ -366,7 +415,7 @@ class _Gatt implements Link {
   @override
   Future<void> send(int channel, List<int> frame) {
     if (_offline) return Future<void>.error(_lost);
-    final c = _chars[channel == Session.rx ? _ackChannel : channel]!;
+    final c = _chars[channel]!;
     if (!c.isWritableWithoutResponse && !c.isWritableWithResponse) {
       return Future<void>.error(
         const Trouble('Unexpected reply. Check the scooter model and retry.'),
@@ -396,9 +445,7 @@ class _Gatt implements Link {
     while (!_offline) {
       final queue = _queues[channel];
       if (queue != null && queue.isNotEmpty) {
-        final packet = queue.removeFirst();
-        if (channel == Session.rx) _ackChannel = packet.source;
-        return packet.data;
+        return queue.removeFirst();
       }
       final remaining = timeout - timer.elapsed;
       if (remaining <= Duration.zero) {
@@ -415,7 +462,12 @@ class _Gatt implements Link {
   }
 
   @override
-  void drain(int channel) => _queues[channel]?.clear();
+  void drain(int channel) {
+    if (channel == Session.rx && _queues[channel]?.isNotEmpty == true) {
+      bleTiming('unsolicited ${_queues[channel]?.length}');
+    }
+    _queues[channel]?.clear();
+  }
 
   @override
   Future<void> close() async {
