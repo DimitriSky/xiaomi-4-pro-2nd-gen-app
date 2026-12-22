@@ -15,8 +15,9 @@ import 'scooter.dart';
 import 'unlock_slider.dart';
 import 'xiaomi_auth.dart';
 
-void main() {
+Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  await loadGlass();
   runApp(ScooterApp(Dashboard()));
 }
 
@@ -131,11 +132,11 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       d.background();
     }
     if (state == AppLifecycleState.resumed && !d.foreground) {
-      d.foreground = true;
+      d.resume();
       if (d.paired &&
           !d.busy &&
           (_settingsOpen || ModalRoute.of(context)?.isCurrent == true)) {
-        unawaited(d.run());
+        unawaited(d.refresh(silent: true));
       }
     }
   }
@@ -374,11 +375,11 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                                       ),
                                     ),
                                     IconButton(
-                                      onPressed: d.busy
+                                      onPressed: d.busy || d.refreshing
                                           ? null
-                                          : Tactile.button(() => d.run()),
+                                          : Tactile.button(() => d.refresh()),
                                       tooltip: 'Refresh status',
-                                      icon: d.busy
+                                      icon: d.busy || d.refreshing
                                           ? const SizedBox.square(
                                               dimension: 20,
                                               child: CircularProgressIndicator(
@@ -416,9 +417,10 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                                         ),
                                       ),
                                     ),
-                                    if (data != null)
+                                    if (data?.battery != null ||
+                                        d.range != null)
                                       Text(
-                                        '${data.battery ?? '—'}%  ·  ${km(d.range)}',
+                                        '${data?.battery ?? '—'}%  ·  ${km(d.range)}',
                                         style: const TextStyle(color: paper),
                                       ),
                                   ],
@@ -579,19 +581,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                                 ],
                               ),
                             ] else ...[
-                              if (locked == true)
-                                UnlockSlider(
-                                  glass: d.preferences.glass,
-                                  busy: d.busy,
-                                  onConfirm: d.busy
-                                      ? null
-                                      : () => d.run(desired: false),
-                                )
-                              else
-                                mainButton(
-                                  reconnect: locked == null,
-                                  accent: accent,
-                                ),
+                              primaryControl(locked, accent),
                               Padding(
                                 padding: const EdgeInsets.symmetric(
                                   vertical: 14,
@@ -622,6 +612,18 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
 
   String km(double? n) =>
       n == null ? '—' : '${n.toStringAsFixed(n >= 1000 ? 0 : 1)} km';
+
+  Widget primaryControl(bool? locked, Color accent) {
+    final button = locked == true
+        ? UnlockSlider(
+            glass: d.preferences.glass,
+            busy: d.busy,
+            onConfirm: d.busy ? null : () => d.run(desired: false),
+          )
+        : mainButton(reconnect: locked == null, accent: accent);
+    if (!d.preferences.glass) return button;
+    return GlassConfirmation(verified: locked, busy: d.busy, child: button);
+  }
 
   Widget mainButton({required bool reconnect, required Color accent}) {
     final label = reconnect

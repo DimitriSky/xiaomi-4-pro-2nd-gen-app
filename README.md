@@ -29,9 +29,11 @@ Standalone Flutter app (Android & iOS) for the **Xiaomi Electric Scooter 4 Pro (
 
 The arc behind the scooter shows battery percentage. The range in the center is the scooter estimate divided by **2** by default. Open **Settings** with the top-right sliders icon, edit **Range divider** and tap **Save settings**. Decimal values are supported. Use **1** for the unadjusted estimate. This leaves the odometer unchanged.
 
-**Glass controls** is on by default. Drag the lock handle at least 70% of its travel and release to unlock. Tap **Lock motor** or **Reconnect** once. The amber fill indicates the current connection or command stage. Turn off Glass controls in Settings to restore the original appearance.
+**Glass controls** is on by default. Drag the lock handle at least 70% of its travel and release to unlock. Tap **Lock motor** or **Reconnect** once. The dark glass lens bends the lines and lock icons beneath it as you drag. The amber wave shows command progress. A green sweep confirms a verified change. Turn off Glass controls in Settings to restore the original appearance.
 
-Battery readings refresh every 15 seconds on the active Bluetooth connection. The dashboard shows charging status, voltage, current, power, battery health and cycle count. A dash means the scooter did not provide a valid reading.
+**Switching apps** keeps the current Bluetooth session for five seconds. A quick return checks the motor quietly. **Refresh status** also updates the battery readings. Both reuse the existing session when healthy. A longer absence frees the Bluetooth connection unless Android charge monitoring is active. Returning to the dashboard then reconnects automatically. If that fails, tap **Reconnect**. Neither action sends a motor command.
+
+While the dashboard is open, ScooterKey checks the motor about every three seconds and refreshes battery readings roughly every 15 seconds. A motor action takes priority after the current reading. The dashboard shows charging status, voltage, current, power, battery health and cycle count. A dash means the scooter did not provide a valid reading.
 
 **90% charge alert** is on by default. Open the dashboard near the charging scooter. At or above 90% while charging, ScooterKey shows a reminder to unplug. It does not control the charger.
 
@@ -72,6 +74,7 @@ Battery readings refresh every 15 seconds on the active Bluetooth connection. Th
 - `lib/bluetooth.dart` — BLE permission handling, MiBeacon `0x403D` + embedded MAC discovery, Android MTU negotiation, and serialized GATT notification/write queue.
 - `lib/xiaomi_auth.dart` — System-browser / QR long-polling Xiaomi sign-in, RC4-signed regional device and `/share/askbluetoothkey` lookup, and strict owner JSON / `.env` parser.
 - `lib/scooter.dart` — Backward-compatible secure vault, serialized live readings, session reuse, and parked-motor safety checks.
+- `lib/glass.dart`, `lib/glass_motion.dart`, `lib/unlock_slider.dart` & `shaders/magnetic.frag` — Glass controls, spring motion, refraction, and progress animations.
 - `lib/main.dart` & `lib/art.dart` — Dark-and-lime Material 3 UI, Xiaomi onboarding, scooter selector, advanced setup, demo mode, and custom vector artwork.
 - `android/` & `ios/` — Native platform runners, Android Quick Settings `TileService`, home-screen `AppWidgetProvider`, and ephemeral Android 14+ `dataSync` sign-in keep-alive service.
 

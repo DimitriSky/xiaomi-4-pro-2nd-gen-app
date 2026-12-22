@@ -220,10 +220,11 @@ class Dashboard extends ChangeNotifier {
   // Only one SPEC transfer may be in flight. A manual action takes priority
   // after the current poll field, without dropping the authenticated link.
   Session? _warm;
-  Timer? _pollTimer;
+  Timer? _pollTimer, _backgroundRelease;
   Future<void>? _polling;
   Future<void> _closing = Future.value();
   Future<void> release() {
+    _backgroundRelease?.cancel();
     _pollTimer?.cancel();
     _stopMonitoring();
     final previous = _warm;
@@ -237,7 +238,7 @@ class Dashboard extends ChangeNotifier {
   // Read one small property between telemetry rounds so it stays responsive.
   void _schedulePoll({bool afterWrite = false}) {
     _pollTimer?.cancel();
-    if (_warm == null) return;
+    if (_warm == null || (!foreground && !monitoring)) return;
     _pollTimer = Timer(
       afterWrite
           ? const Duration(milliseconds: 350)
@@ -312,7 +313,9 @@ class Dashboard extends ChangeNotifier {
       _publish(data!.locked, values);
       if (foreground) radio.boost(session.link);
       await _checkAlert();
-      if (!foreground && !monitoring) await release();
+      if (!foreground && !monitoring && _backgroundRelease?.isActive != true) {
+        await release();
+      }
     } catch (_) {
       if (session != _warm) return;
       await release();
@@ -365,9 +368,58 @@ class Dashboard extends ChangeNotifier {
   }
 
   void background() {
+    if (!foreground) return;
     foreground = false;
     _generation++;
-    if (!monitoring || busy) unawaited(release());
+    if (monitoring && !busy) return;
+    _pollTimer?.cancel();
+    if (busy || _warm == null) {
+      unawaited(release());
+    } else {
+      // No motor operations or polling during a brief task switch. A longer
+      // absence releases the scooter's single BLE slot to other clients.
+      _backgroundRelease = Timer(const Duration(seconds: 5), release);
+    }
+  }
+
+  void resume() {
+    _backgroundRelease?.cancel();
+    foreground = true;
+  }
+
+  bool refreshing = false;
+
+  // A quick return checks the existing session without blocking the main
+  // control. A manual refresh also fetches the rest of the dashboard. Both
+  // yield between fields to a motor action, just like a scheduled poll.
+  Future<void> refresh({bool silent = false}) async {
+    if (busy || !foreground || (refreshing && !silent)) return;
+    if (_warm == null) return run();
+    final generation = _generation;
+    bool current() => foreground && generation == _generation && !busy;
+    if (!silent) {
+      refreshing = true;
+      notifyListeners();
+    }
+    try {
+      await _polling;
+      if (!current()) return;
+      if (_warm != null) {
+        _pollTimer?.cancel();
+        await _startPoll(telemetry: false);
+      }
+      if (!current()) return;
+      if (_warm == null) {
+        await run();
+      } else if (!silent) {
+        await _startPoll(telemetry: true);
+      }
+    } finally {
+      if (!silent) {
+        refreshing = false;
+        notifyListeners();
+      }
+    }
   }
 
   void preview() {
@@ -443,7 +495,7 @@ class Dashboard extends ChangeNotifier {
       }
 
       Future<({Session session, String id, String? mac})> openFresh() async {
-        _stage('Connecting…');
+        _stage('Looking for your scooter…');
         await release();
         final profile = setup == null ? await vault.read() : null;
         final owner = setup ?? profile?.key;
@@ -458,34 +510,24 @@ class Dashboard extends ChangeNotifier {
             : (profile?.mac ?? normalizeMac(profile?.id));
         String foundId;
         String? foundMac;
-        final direct = profile != null && active()
-            ? await radio.connectSaved(profile.id)
-            : null;
-        if (direct != null) {
-          link = direct;
-          foundId = profile!.id;
-          foundMac = targetMac;
-          bleTiming('direct ${elapsed.elapsedMilliseconds}ms');
-        } else {
-          if (!active()) throw const Trouble('Connection interrupted.');
-          _stage('Looking for your scooter…');
-          bleTiming('scan');
-          radio
-            ..targetMac = targetMac
-            ..lastDiscovered = null
-            ..selectDiscovered = selectScooter;
-          try {
-            foundId = await radio.find(profile?.id, select);
-            foundMac =
-                radio.lastDiscovered?.mac ?? targetMac ?? normalizeMac(foundId);
-          } finally {
-            radio.targetMac = null;
-          }
-          if (!active())
-            throw const Trouble('Scan interrupted. Tap refresh to reconnect.');
-          _stage('Connecting…');
-          link = await radio.connect(foundId);
+        if (!active()) throw const Trouble('Connection interrupted.');
+        bleTiming('scan');
+        radio
+          ..targetMac = targetMac
+          ..lastDiscovered = null
+          ..selectDiscovered = selectScooter;
+        try {
+          foundId = await radio.find(profile?.id, select);
+          foundMac =
+              radio.lastDiscovered?.mac ?? targetMac ?? normalizeMac(foundId);
+        } finally {
+          radio.targetMac = null;
         }
+        if (!active()) {
+          throw const Trouble('Scan interrupted. Tap refresh to reconnect.');
+        }
+        _stage('Connecting…');
+        link = await radio.connect(foundId);
         if (!active()) throw const Trouble('Connection interrupted.');
         final openedSession = Session(link!);
         _stage('Verifying your key…');

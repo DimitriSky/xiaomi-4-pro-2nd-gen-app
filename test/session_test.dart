@@ -338,7 +338,7 @@ void main() {
     expect(radio.peripheral.writes, 2);
     expect(radio.peripheral.closed, false);
 
-    // Leaving the app immediately closes the BLE session.
+    // Explicit release also cancels the pending background timer.
     d.background();
     await d.release();
     expect(radio.peripheral.closed, true);
@@ -347,6 +347,36 @@ void main() {
     expect(vault.saved, isNull);
     expect(d.data, isNull);
   });
+
+  testWidgets(
+    'a lost BLE link on quick return reconnects exactly once with no writes',
+    (tester) async {
+      final first = Peripheral();
+      final second = Peripheral()..locked = true;
+      var connects = 0;
+      final d = Dashboard(
+        radio: _TwoStepRadio(onConnect: () => connects++ == 0 ? first : second),
+        vault: MemoryVault(),
+      )..select = (_) async => null;
+      await d.start();
+      final setup = d.run(setup: fixtureOwner);
+      await tester.pump(const Duration(seconds: 5));
+      await setup;
+      d.background();
+      await first.close();
+      await tester.pump(const Duration(seconds: 1));
+      d.resume();
+      final check = d.refresh(silent: true);
+      final manual = d.refresh();
+      await tester.pump(const Duration(seconds: 5));
+      await Future.wait([check, manual]);
+      expect(connects, 2);
+      expect(d.error, isNull);
+      expect(d.data?.locked, isTrue);
+      expect(first.writes + second.writes, 0);
+      await d.release();
+    },
+  );
 
   test(
     'reconnects automatically if warm session drops before motor write',

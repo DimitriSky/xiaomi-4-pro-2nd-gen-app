@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'art.dart';
 import 'feedback.dart';
 import 'glass.dart';
+import 'glass_motion.dart';
 
 /// Slide-to-unlock control modeled after WalkSlider, paired with magnetic
 /// mechanical click/drag audio and continuous haptic ramp.
@@ -30,11 +31,13 @@ class _UnlockSliderState extends State<UnlockSlider>
 
   late final _progress = AnimationController(vsync: this);
   final _feedback = SlideFeedback();
+  final _plate = GlassPlate();
   double? _origin;
 
   @override
   void dispose() {
     _feedback.reset();
+    _plate.dispose();
     _progress.dispose();
     super.dispose();
   }
@@ -112,30 +115,7 @@ class _UnlockSliderState extends State<UnlockSlider>
           onHorizontalDragEnd: disabled ? null : _release,
           onHorizontalDragCancel: disabled ? null : _cancel,
           child: widget.glass
-              ? AnimatedScale(
-                  duration: const Duration(milliseconds: 100),
-                  scale: _origin == null ? 1 : 1.06,
-                  child: CustomPaint(
-                    painter: const GlassLens(slider: true),
-                    child: Center(
-                      child: widget.busy
-                          ? const SizedBox.square(
-                              dimension: 24,
-                              child: CircularProgressIndicator(
-                                strokeWidth: 2.5,
-                                color: glassInk,
-                              ),
-                            )
-                          : Icon(
-                              _progress.value >= _threshold
-                                  ? Icons.lock_open_rounded
-                                  : Icons.lock_rounded,
-                              size: 32,
-                              color: glassInk,
-                            ),
-                    ),
-                  ),
-                )
+              ? const SizedBox.expand()
               : DecoratedBox(
                   decoration: BoxDecoration(
                     color: ink,
@@ -164,64 +144,116 @@ class _UnlockSliderState extends State<UnlockSlider>
 
   Widget _glassTrack(String label) => SizedBox(
     height: 96,
-    child: CustomPaint(
-      painter: const GlassBed(ribbed: true),
-      child: LayoutBuilder(
-        builder: (_, constraints) {
-          final width = constraints.maxWidth;
-          final travel = width / 2 - 8;
-          return AnimatedBuilder(
-            animation: _progress,
-            builder: (_, _) {
-              final t = widget.busy ? 1.0 : _progress.value;
-              return Stack(
-                alignment: Alignment.center,
-                children: [
-                  Positioned(
-                    left: widget.busy ? 0 : width / 2,
-                    width: width / 2,
-                    child: Opacity(
-                      opacity: widget.busy ? 1 : (1 - t * 2).clamp(0, 1),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          const Icon(
-                            Icons.lock_open_rounded,
-                            color: Color(0xffaaa7a2),
-                            size: 27,
+    child: LayoutBuilder(
+      builder: (_, constraints) {
+        final width = constraints.maxWidth;
+        final travel = width / 2 - 8;
+        _plate.layout(Size(width, 96));
+        return AnimatedBuilder(
+          animation: _progress,
+          builder: (_, _) {
+            final target = widget.busy ? 1.0 : _progress.value;
+            return GlassMotion(
+              position: target,
+              builder: (pose) {
+                final stretch =
+                    1 + .075 * pose.press + (pose.speed * .036).clamp(0, .16);
+                final squash =
+                    1 + .058 * pose.press - (pose.speed * .029).clamp(0, .125);
+                final w = travel * stretch, h = 80 * squash;
+                final center = 8 + travel * (.5 + pose.position);
+                final origin = Offset(center - w / 2, 48 - h / 2);
+                return CustomPaint(
+                  painter: GlassBed(ribbed: true, pose: pose),
+                  child: Stack(
+                    clipBehavior: Clip.none,
+                    alignment: Alignment.center,
+                    children: [
+                      for (final right in [false, true])
+                        Positioned(
+                          left: right ? width / 2 - 4 : 4,
+                          width: width / 2,
+                          child: Icon(
+                            right
+                                ? Icons.lock_open_rounded
+                                : Icons.lock_rounded,
+                            color: const Color(0xff979490),
+                            size: 29,
                           ),
-                          const SizedBox(height: 4),
-                          Padding(
-                            padding: const EdgeInsets.symmetric(horizontal: 10),
+                        ),
+                      Positioned(
+                        left: widget.busy ? 0 : width / 2,
+                        width: width / 2,
+                        bottom: 9,
+                        child: Opacity(
+                          opacity: widget.busy
+                              ? 1
+                              : (1 - pose.position * 3).clamp(0, 1),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 14),
                             child: FittedBox(
                               fit: BoxFit.scaleDown,
                               child: Text(
                                 label,
                                 style: const TextStyle(
                                   color: glassInk,
-                                  fontSize: 15,
-                                  fontWeight: FontWeight.w700,
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w600,
                                 ),
                               ),
                             ),
                           ),
-                        ],
+                        ),
                       ),
-                    ),
+                      Positioned(
+                        left: origin.dx,
+                        top: origin.dy,
+                        width: w,
+                        height: h,
+                        child: IgnorePointer(
+                          child: CustomPaint(
+                            painter: GlassLens(
+                              pose: pose,
+                              plate: _plate,
+                              origin: origin,
+                            ),
+                            child: widget.busy
+                                ? const Center(
+                                    child: SizedBox.square(
+                                      dimension: 50,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2,
+                                        color: glassInk,
+                                      ),
+                                    ),
+                                  )
+                                : _plate.shader == null
+                                ? Icon(
+                                    target >= _threshold
+                                        ? Icons.lock_open_rounded
+                                        : Icons.lock_rounded,
+                                    color: glassInk,
+                                    size: 33,
+                                  )
+                                : null,
+                          ),
+                        ),
+                      ),
+                      Positioned(
+                        left: 8 + travel * target,
+                        width: travel,
+                        top: 8,
+                        bottom: 8,
+                        child: _handle(travel),
+                      ),
+                    ],
                   ),
-                  Positioned(
-                    left: 8 + travel * t,
-                    width: width / 2 - 8,
-                    top: 8,
-                    bottom: 8,
-                    child: _handle(travel),
-                  ),
-                ],
-              );
-            },
-          );
-        },
-      ),
+                );
+              },
+            );
+          },
+        );
+      },
     ),
   );
 

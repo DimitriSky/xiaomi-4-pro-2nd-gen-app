@@ -231,21 +231,6 @@ class Radio {
     return chosen.id;
   }
 
-  // Android can connect directly to the previously authenticated address.
-  // Never guess an address from a model, display name or partial identifier.
-  Future<Link?> connectSaved(String id) async {
-    if (!Platform.isAndroid || normalizeMac(id) != id) return null;
-    await _prepare();
-    final link = _Gatt();
-    try {
-      await link.open(_ble, id, timeout: const Duration(seconds: 4));
-      return link;
-    } catch (_) {
-      await link.close();
-      return null;
-    }
-  }
-
   // RxAndroidBle queues GATT writes for two seconds during this request.
   // Run it once in the idle window after the first telemetry batch.
   void boost(Link link) {
@@ -289,11 +274,7 @@ class _Gatt implements Link {
     _wake();
   }
 
-  Future<void> open(
-    FlutterReactiveBle ble,
-    String id, {
-    Duration timeout = const Duration(seconds: 8),
-  }) async {
+  Future<void> open(FlutterReactiveBle ble, String id) async {
     final connected = Completer<void>();
     void lost() {
       _disconnect();
@@ -301,7 +282,7 @@ class _Gatt implements Link {
     }
 
     _connection = ble
-        .connectToDevice(id: id, connectionTimeout: timeout)
+        .connectToDevice(id: id, connectionTimeout: const Duration(seconds: 8))
         .listen(
           (s) {
             if (s.connectionState == DeviceConnectionState.connected &&
@@ -313,7 +294,7 @@ class _Gatt implements Link {
           onError: (Object _) => lost(),
           onDone: lost,
         );
-    await connected.future.timeout(timeout + const Duration(seconds: 1));
+    await connected.future.timeout(const Duration(seconds: 10));
     if (Platform.isAndroid) {
       try {
         await ble

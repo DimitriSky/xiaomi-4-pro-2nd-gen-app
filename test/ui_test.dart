@@ -7,6 +7,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:scooter_key/main.dart';
+import 'package:scooter_key/glass.dart';
 import 'package:scooter_key/protocol.dart';
 import 'package:scooter_key/scooter.dart';
 import 'package:scooter_key/unlock_slider.dart';
@@ -55,6 +56,7 @@ class FakeXiaomiDriver implements XiaomiSignInDriver {
 
 void main() {
   final preview = Platform.environment['SCOOTER_PREVIEW'];
+  setUpAll(loadGlass);
   if (preview != null) {
     setUpAll(() async {
       for (final font in ['Roboto', 'MaterialIcons']) {
@@ -71,6 +73,79 @@ void main() {
       }
     });
   }
+
+  testWidgets('glass tap, rippling fill, verified sweep and return to rest', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 160);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    final key = GlobalKey();
+    int taps = 0;
+    Future<void> show(double fill, bool locked) => tester.pumpWidget(
+      MaterialApp(
+        home: Material(
+          color: const Color(0xff101412),
+          child: RepaintBoundary(
+            key: key,
+            child: Center(
+              child: SizedBox(
+                width: 346,
+                child: GlassConfirmation(
+                  verified: locked,
+                  busy: fill > 0,
+                  child: GlassButton(
+                    onPressed: fill > 0
+                        ? null
+                        : () {
+                            taps++;
+                          },
+                    label: fill > 0 ? 'Please wait…' : 'Lock motor',
+                    icon: Icons.lock_outline_rounded,
+                    progress: fill,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    Future<void> snapshot(String name) async {
+      if (preview == null) return;
+      await tester.runAsync(() async {
+        final image =
+            await (key.currentContext!.findRenderObject()
+                    as RenderRepaintBoundary)
+                .toImage();
+        final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
+        await File('$preview/$name.png')
+            .writeAsBytes(bytes!.buffer.asUint8List());
+        image.dispose();
+      });
+    }
+
+    await show(0, false);
+    final touch = await tester.startGesture(const Offset(68, 62));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 65));
+    await snapshot('pressed');
+    await touch.up();
+    expect(taps, 1);
+    await show(.68, false);
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.pump(const Duration(milliseconds: 100));
+    await snapshot('wave');
+    await tester.tap(find.byType(GlassButton));
+    expect(taps, 1);
+    await show(0, true);
+    await tester.pump(const Duration(milliseconds: 110));
+    await snapshot('success');
+    await tester.pumpAndSettle();
+    expect(tester.binding.hasScheduledFrame, isFalse);
+  });
 
   for (final size in [
     const Size(390, 820),
@@ -124,7 +199,11 @@ void main() {
       final track = tester.getRect(slider);
       final handleStart = Offset(track.left + 32, track.center.dy);
       final drag = await tester.startGesture(handleStart);
-      await drag.moveBy(Offset(track.width - 48, 0));
+      await drag.moveBy(Offset(track.width * .22, 0));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 75));
+      await capture('drag');
+      await drag.moveBy(Offset(track.width * .50, 0));
       await tester.pump();
       await drag.up();
       await tester.pumpAndSettle();

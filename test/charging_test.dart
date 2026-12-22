@@ -92,6 +92,76 @@ void main() {
   );
 
   testWidgets(
+    'a brief app switch keeps the session but blocks actions, then releases at five seconds',
+    (tester) async {
+      final radio = FakeRadio();
+      final d = Dashboard(radio: radio, vault: MemoryVault())
+        ..select = (_) async => null;
+      await d.start();
+      final pair = d.run(setup: fixtureOwner);
+      await tester.pump(const Duration(seconds: 4));
+      await pair;
+      d.background();
+      final reads = radio.peripheral.readTransfers;
+      await d.run(desired: true);
+      await tester.pump(const Duration(seconds: 4));
+      expect(radio.peripheral.readTransfers, reads);
+      expect(radio.peripheral.writes, 0);
+      d.resume();
+      final read = d.refresh(silent: true);
+      await tester.pump(const Duration(seconds: 2));
+      await read;
+      expect(radio.scans, 1);
+      expect(radio.peripheral.closed, isFalse);
+      d.background();
+      await tester.pump(const Duration(seconds: 6));
+      expect(radio.peripheral.closed, isTrue);
+    },
+  );
+
+  testWidgets(
+    'quick return, immediate Refresh and another switch during Refresh reuse the connection',
+    (tester) async {
+      final vault = MemoryVault()
+        ..saved = Profile('local-test-1234', fixtureOwner);
+      final radio = FakeRadio();
+      final d = Dashboard(vault: vault, radio: radio);
+      await tester.pumpWidget(ScooterApp(d));
+      await tester.pumpAndSettle();
+      expect(d.data?.locked, isFalse);
+      await tester.ensureVisible(find.byTooltip('Refresh status'));
+      final state = tester.binding.handleAppLifecycleStateChanged;
+      state(AppLifecycleState.paused);
+      await tester.pump(const Duration(seconds: 4));
+      radio.peripheral.locked = true;
+      state(AppLifecycleState.resumed);
+      expect(d.busy, isFalse);
+      await tester.tap(find.byTooltip('Refresh status'));
+      await tester.pumpAndSettle();
+      expect(d.data?.locked, isTrue);
+      expect(radio.scans, 1);
+      radio.peripheral
+        ..battery = 75
+        ..dropFirstReadReply = true;
+      final pending = d.refresh();
+      await tester.pump();
+      expect(d.refreshing, isTrue);
+      state(AppLifecycleState.paused);
+      await tester.pump(const Duration(seconds: 1));
+      state(AppLifecycleState.resumed);
+      await pending;
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Refresh status'));
+      await tester.pumpAndSettle();
+      expect(d.data?.battery, 75);
+      expect(radio.scans, 1);
+      expect(radio.peripheral.closed, isFalse);
+      expect(radio.peripheral.writes, 0);
+      await d.release();
+    },
+  );
+
+  testWidgets(
     'a motor request interrupts polling without reconnecting or sending a duplicate',
     (tester) async {
       final radio = FakeRadio();
@@ -133,10 +203,20 @@ void main() {
       final vault = MemoryVault()
         ..saved = Profile('local-test-1234', fixtureOwner);
       final radio = FakeRadio();
-      radio.peripheral.reject = true;
       final d = Dashboard(vault: vault, radio: radio);
       await tester.pumpWidget(ScooterApp(d));
       await tester.pumpAndSettle();
+      expect(d.data?.locked, isFalse);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      await tester.pump(const Duration(seconds: 7));
+      expect(radio.peripheral.closed, isTrue);
+      radio.peripheral
+        ..closed = false
+        ..pub.clear()
+        ..reject = true;
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pumpAndSettle();
+      expect(radio.scans, 2);
       expect(find.widgetWithText(GlassButton, 'Reconnect'), findsOneWidget);
       radio.peripheral
         ..reject = false
@@ -146,6 +226,7 @@ void main() {
       await tester.tap(find.text('Reconnect'));
       await tester.pumpAndSettle();
       expect(d.error, isNull);
+      expect(radio.scans, 3);
       expect(find.widgetWithText(GlassButton, 'Lock motor'), findsOneWidget);
       expect(radio.peripheral.writes, 0);
       await d.release();
