@@ -5,7 +5,7 @@ Standalone Flutter app (Android & iOS) for the **Xiaomi Electric Scooter 4 Pro (
 <p>
   <img src="docs/welcome.png" alt="Welcome screen" width="230">
   <img src="docs/dashboard.png" alt="Scooter dashboard" width="230">
-  <img src="docs/unlocked.png" alt="Glass lock control" width="230">
+  <img src="docs/light.png" alt="Light glass dashboard" width="230">
 </p>
 
 > **Disclaimer:** ScooterKey is an independent open-source client and is not affiliated with or endorsed by Xiaomi. Keep Xiaomi Home available as a backup and always use a physical lock when parking.
@@ -27,13 +27,17 @@ Standalone Flutter app (Android & iOS) for the **Xiaomi Electric Scooter 4 Pro (
 
 ## Dashboard and charging
 
-The arc behind the scooter shows battery percentage. A lightning bolt appears beside the percentage while charging. The mechanical counter below the range shows the odometer in kilometers. The light wheel shows tenths. The range in the center is the scooter estimate divided by **2** by default. Open **Settings** with the top-right sliders icon, then edit **Range divider**. Valid changes save automatically. Decimal values are supported. Use **1** for the unadjusted estimate. This leaves the odometer unchanged.
+The arc behind the scooter shows the battery level. A bolt appears beside the percentage during charging. The mechanical counter below the range shows the odometer in kilometers, with tenths on the light wheel.
 
-**Glass controls** is on by default. Drag the lock handle at least 70% of its travel and release to unlock. Tap **Lock motor** or **Reconnect** once. The dark glass lens bends the lines and lock icons beneath it as you drag. The amber wave shows command progress. The wave fills completely on success, followed by a green glow and ripple. It drains if the command fails. Under **Settings → Appearance**, you can independently turn off the blue light on Lock and the green light on Unlock. Both lights default to on. Turn off Glass controls to restore the original appearance.
+**Range divider** in [Settings](docs/settings.png) adjusts the estimate in steps of 0.1. The preview shows the scooter’s estimate and the corrected distance. The default of **2.0** halves the estimate. Choose **1.0** for the original distance or **Reset** to return to 2.0. The odometer stays unchanged. Settings save automatically.
 
-During a motor command the last verified state stays visible, with progress below it. A confirmed lock plays a descending mechanical cue and a confirmed unlock plays a rising one. Reconnecting, cancelling a slide, and failed motor commands do not play these cues. The charge reminder keeps its own chime. Run `python3 tool/motor_sounds.py` to regenerate the two bundled sounds.
+**Appearance** offers [Dark glass](docs/dashboard.png) by default, [Light glass](docs/light.png) and [Original](docs/original.png). The separate **Glass controls** switch chooses the motor controls. Both glass themes use the same refracting handle, reflective panels and touch highlights. Controls give haptic feedback on supported phones.
 
-**Switching apps** keeps the current Bluetooth session for five seconds. A quick return checks the motor quietly on the existing connection. A longer absence frees the Bluetooth connection unless Android charge monitoring is active. Returning to the dashboard then reconnects automatically. To start over at any time, tap the circular **Reconnect** arrow next to the motor status. It closes the current Bluetooth session, scans for the saved scooter, verifies the key, and reads the motor and battery again. Reconnecting sends no motor command.
+Drag the lock handle at least 70% across and release to unlock. Tap **Lock motor** or **Reconnect** once. The glass controls show the same stage as the status card. The amber wave fills completely on success and drains on failure. A moving reflection on the handle indicates that unlocking is in progress. Locking finishes with a green ripple that leads into the unlock slider. Unlocking finishes with a blue ripple that leads into the lock button. Both resting lights are inside the glass and can be disabled separately in Appearance.
+
+[**Motor sounds**](docs/sounds.png) offers **Metal latch** (default) and **Deep clunk**. Preview each action using **Play lock** and **Play unlock** without sending a scooter command. Lock uses one solid impact and unlock uses two lighter clicks. In normal use the cues play only after the motor change is confirmed. The charge reminder keeps its own chime. Run `python3 tool/motor_sounds.py` to regenerate the four bundled sounds.
+
+**Switching apps** keeps the current Bluetooth session for five seconds. A quick return checks the motor quietly on the existing connection. A read-only reconnect in progress can continue after a quick return. A longer absence frees an idle connection unless Android charge monitoring is active. Returning to the dashboard then reconnects automatically. To start over, tap the circular **Reconnect** arrow next to the motor status. It closes the current Bluetooth session, scans for the saved scooter, verifies the key and reads the motor and battery again. Reconnecting sends no motor command. Opening **Key settings** leaves the session open. Back returns to the same place in Settings.
 
 While the dashboard is open, ScooterKey checks the motor about every three seconds and refreshes battery readings roughly every 15 seconds. A motor action takes priority after the current reading. The **Battery & charging** card shows voltage, current, power, battery health and cycle count. Turn off **Show battery details on dashboard** in [Settings](docs/settings.png) to hide the card on the dashboard. The live card remains available in Settings. A dash means the scooter did not provide a valid reading.
 
@@ -76,8 +80,9 @@ While the dashboard is open, ScooterKey checks the motor about every three secon
 - `lib/bluetooth.dart` — BLE permission handling, MiBeacon `0x403D` + embedded MAC discovery, Android MTU negotiation, and serialized GATT notification/write queue.
 - `lib/xiaomi_auth.dart` — System-browser / QR long-polling Xiaomi sign-in, RC4-signed regional device and `/share/askbluetoothkey` lookup, and strict owner JSON / `.env` parser.
 - `lib/scooter.dart` — Backward-compatible secure vault, serialized live readings, session reuse, and parked-motor safety checks.
+- `lib/appearance.dart`, `lib/surfaces.dart` and `lib/settings.dart` — Themes, interactive surfaces and persistent controls.
 - `lib/glass.dart`, `lib/glass_motion.dart`, `lib/unlock_slider.dart` & `shaders/magnetic.frag` — Glass controls, spring motion, refraction, and progress animations.
-- `lib/main.dart` & `lib/art.dart` — Dark-and-lime Material 3 UI, Xiaomi onboarding, scooter selector, advanced setup, demo mode, and custom vector artwork.
+- `lib/main.dart` & `lib/art.dart` — Dashboard, instrument display, Xiaomi onboarding, scooter selector, advanced setup, demo mode, and custom vector artwork.
 - `android/` & `ios/` — Native platform runners, Android Quick Settings `TileService`, home-screen `AppWidgetProvider`, and ephemeral Android 14+ `dataSync` sign-in keep-alive service.
 
 ---

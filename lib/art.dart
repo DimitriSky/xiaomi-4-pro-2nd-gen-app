@@ -2,6 +2,8 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+import 'appearance.dart';
+
 const lime = Color(0xffc6fa63),
     ink = Color(0xff101412),
     muted = Color(0xffa7b0a9),
@@ -55,12 +57,14 @@ String odometerDigits(double km) {
 }
 
 class ScooterArt extends CustomPainter {
+  final Finish finish;
   final bool active;
   final int? battery;
   final double? range, total;
   final double reveal;
   final bool charging;
   const ScooterArt({
+    this.finish = Finish.original,
     this.active = true,
     this.battery,
     this.range,
@@ -73,7 +77,7 @@ class ScooterArt extends CustomPainter {
     final scale = math.min(s.width / 360, s.height / 226);
     c.translate((s.width - scale * 360) / 2, (s.height - scale * 226) / 2);
     c.scale(scale);
-    final accent = active ? lime : const Color(0xffbcd6ff);
+    final accent = active ? finish.accent : finish.blue;
     const rubber = Color(0xff101412),
         steel = Color(0xff7e8a84),
         edge = Color(0xffc4ccc6),
@@ -147,7 +151,7 @@ class ScooterArt extends CustomPainter {
     c.drawOval(
       const Rect.fromLTWH(29, 196, 303, 12),
       Paint()
-        ..color = Colors.black54
+        ..color = finish.day ? Colors.black26 : Colors.black54
         ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 6),
     );
     line(18, 200, 342, 200, steel.withValues(alpha: .34), 1);
@@ -224,7 +228,7 @@ class ScooterArt extends CustomPainter {
 
   void _gauge(Canvas c, Offset center, Color accent) {
     final color = battery != null && battery! <= 15
-        ? const Color(0xffff9866)
+        ? (finish.day ? finish.danger : const Color(0xffff9866))
         : accent;
     if (battery != null && battery! > 0) {
       c.drawArc(
@@ -240,60 +244,198 @@ class ScooterArt extends CustomPainter {
       );
     }
     void label(
-      String text,
+      String digits,
+      String unit,
       double y,
-      double size,
+      double height,
       Color tint, {
       bool bolt = false,
     }) {
-      const icon = Icons.bolt_rounded;
-      final tp = TextPainter(
+      final suffix = TextPainter(
         textDirection: TextDirection.ltr,
-        maxLines: 1,
         text: TextSpan(
+          text: unit,
           style: TextStyle(
             fontFamily: 'Roboto',
-            fontSize: size,
-            fontWeight: FontWeight.w700,
-            color: tint.withValues(alpha: reveal),
-            letterSpacing: -.4,
+            fontSize: unit == '%' ? 14 : 17,
+            fontWeight: FontWeight.w600,
+            color: tint.withValues(alpha: reveal * (finish.day ? .71 : .57)),
           ),
-          children: [
-            if (bolt)
-              TextSpan(
-                text: String.fromCharCode(icon.codePoint),
-                style: TextStyle(
-                  fontFamily: icon.fontFamily,
-                  package: icon.fontPackage,
-                ),
-              ),
-            TextSpan(text: text),
-          ],
         ),
       )..layout();
-      final factor = math.min(1.0, 108 / tp.width);
+      final icon = bolt ? height * .93 : 0.0;
+      final scale = height / 10;
+      final numeralWidth =
+          digits.split('').fold(0.0, (w, ch) => w + (ch == '.' ? 3.8 : 8.35)) *
+          scale;
+      final gap = unit == '%' ? 1.0 : 3.0;
+      final width = icon + numeralWidth + gap + suffix.width;
       c.save();
       c.translate(center.dx, y + (1 - reveal) * 7);
-      c.scale(factor);
-      tp.paint(c, Offset(-tp.width / 2, -tp.height / 2));
+      c.scale(math.min(1.0, 108 / width));
+      c.translate(-width / 2, 0);
+      final paint = Paint()..color = tint.withValues(alpha: reveal);
+      if (bolt) {
+        c.save();
+        c.scale(scale);
+        c.drawPath(
+          Path()
+            ..moveTo(4.7, -5.8)
+            ..lineTo(.2, .7)
+            ..lineTo(3.3, .7)
+            ..lineTo(2.4, 5.8)
+            ..lineTo(7.2, -.95)
+            ..lineTo(4.1, -.95)
+            ..close(),
+          paint,
+        );
+        c.restore();
+        c.translate(icon, 0);
+      }
+      c.save();
+      c.translate(0, -height / 2);
+      c.scale(scale);
+      for (final digit in digits.split('')) {
+        _numeral(c, digit, paint);
+        c.translate(digit == '.' ? 3.8 : 8.35, 0);
+      }
       c.restore();
-      tp.dispose();
+      suffix.paint(
+        c,
+        Offset(
+          numeralWidth + gap,
+          height / 2 -
+              suffix.computeDistanceToActualBaseline(TextBaseline.alphabetic),
+        ),
+      );
+      suffix.dispose();
+      c.restore();
     }
 
     label(
-      battery == null ? '—' : '$battery%',
+      battery == null ? '–' : '$battery',
+      battery == null ? '' : '%',
       center.dy - (total == null ? 35 : 44),
-      17,
+      14,
       color,
       bolt: charging,
     );
     label(
-      range == null ? '—' : '${range!.toStringAsFixed(1)} km',
+      range == null ? '–' : range!.toStringAsFixed(1),
+      range == null ? '' : 'km',
       center.dy - (total == null ? 0 : 14),
-      29,
-      paper,
+      22,
+      finish.text,
     );
     if (total != null) _odometer(c, center + const Offset(0, 16), total!);
+  }
+
+  // A tabular instrument face. The stems, counters, decimal and lightning
+  // bolt share one ten-unit cap height, independent of the platform font.
+  static void _numeral(Canvas c, String digit, Paint p) {
+    p
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.58
+      ..strokeCap = StrokeCap.square
+      ..strokeJoin = StrokeJoin.round;
+    void loop(double top, double bottom) => c.drawRRect(
+      RRect.fromLTRBAndCorners(
+        1.6,
+        top,
+        6.75,
+        bottom,
+        topLeft: const Radius.circular(1.38),
+        topRight: const Radius.circular(1.38),
+        bottomLeft: const Radius.circular(1.38),
+        bottomRight: const Radius.circular(1.38),
+      ),
+      p,
+    );
+    final path = Path();
+    switch (digit) {
+      case '0':
+        loop(.8, 9.2);
+      case '1':
+        path
+          ..moveTo(2.2, 2.35)
+          ..lineTo(4.58, .8)
+          ..lineTo(4.58, 9.2)
+          ..moveTo(2.4, 9.2)
+          ..lineTo(6.65, 9.2);
+      case '2':
+        path
+          ..moveTo(1.6, 2.1)
+          ..quadraticBezierTo(1.6, .8, 3, .8)
+          ..lineTo(5.2, .8)
+          ..quadraticBezierTo(6.75, .8, 6.75, 2.25)
+          ..lineTo(6.75, 3.1)
+          ..quadraticBezierTo(6.75, 4, 5.8, 4.66)
+          ..lineTo(2.5, 6.75)
+          ..quadraticBezierTo(1.6, 7.3, 1.6, 8.4)
+          ..lineTo(1.6, 9.2)
+          ..lineTo(6.75, 9.2);
+      case '3':
+        path
+          ..moveTo(1.6, .8)
+          ..lineTo(6.6, .8)
+          ..lineTo(6.6, 1.45)
+          ..lineTo(3.68, 4.58)
+          ..lineTo(5.3, 4.58)
+          ..quadraticBezierTo(6.75, 4.58, 6.75, 6.2)
+          ..lineTo(6.75, 7.7)
+          ..quadraticBezierTo(6.75, 9.2, 5.25, 9.2)
+          ..lineTo(2.8, 9.2)
+          ..quadraticBezierTo(1.6, 9.2, 1.6, 8.05);
+      case '4':
+        path
+          ..moveTo(4.7, .8)
+          ..lineTo(1.2, 6.25)
+          ..lineTo(1.2, 6.9)
+          ..lineTo(7.08, 6.9)
+          ..moveTo(5.95, 4.3)
+          ..lineTo(5.95, 9.2);
+      case '5':
+        path
+          ..moveTo(6.4, .8)
+          ..lineTo(1.8, .8)
+          ..lineTo(1.6, 4.62)
+          ..lineTo(5.1, 4.62)
+          ..quadraticBezierTo(6.75, 4.62, 6.75, 6.2)
+          ..lineTo(6.75, 7.7)
+          ..quadraticBezierTo(6.75, 9.2, 5.25, 9.2)
+          ..lineTo(2.9, 9.2)
+          ..quadraticBezierTo(1.6, 9.2, 1.6, 8.05);
+      case '6':
+        loop(4.68, 9.2);
+        path
+          ..moveTo(1.6, 6.3)
+          ..lineTo(1.6, 2.8)
+          ..quadraticBezierTo(1.6, .8, 3.6, .8)
+          ..lineTo(6.05, .8);
+      case '7':
+        path
+          ..moveTo(1.56, .8)
+          ..lineTo(6.8, .8)
+          ..lineTo(6.8, 1.55)
+          ..lineTo(3.35, 9.2);
+      case '8':
+        loop(.8, 4.9);
+        loop(4.9, 9.2);
+      case '9':
+        loop(.8, 5.32);
+        path
+          ..moveTo(6.75, 3.7)
+          ..lineTo(6.75, 7.2)
+          ..quadraticBezierTo(6.75, 9.2, 4.75, 9.2)
+          ..lineTo(2.35, 9.2);
+      case '.':
+        c.drawCircle(const Offset(1.9, 9), 1.03, p..style = PaintingStyle.fill);
+      default:
+        path
+          ..moveTo(1.6, 5)
+          ..lineTo(6.75, 5);
+    }
+    c.drawPath(path, p);
   }
 
   // Keep one whole-distance drum even below 1 km. The light wheel is tenths.
@@ -386,6 +528,7 @@ class ScooterArt extends CustomPainter {
 
   @override
   bool shouldRepaint(ScooterArt oldDelegate) =>
+      oldDelegate.finish != finish ||
       oldDelegate.active != active ||
       oldDelegate.battery != battery ||
       oldDelegate.range != range ||

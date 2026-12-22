@@ -4,6 +4,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 
 import 'art.dart';
+import 'appearance.dart';
 import 'feedback.dart';
 import 'glass.dart';
 import 'glass_motion.dart';
@@ -15,11 +16,13 @@ class UnlockSlider extends StatefulWidget {
     super.key,
     required this.onConfirm,
     this.busy = false,
+    this.stage,
     this.glass = false,
   });
 
   final VoidCallback? onConfirm;
   final bool busy, glass;
+  final String? stage;
 
   @override
   State<UnlockSlider> createState() => _UnlockSliderState();
@@ -99,6 +102,7 @@ class _UnlockSliderState extends State<UnlockSlider>
         onPointerCancel: (_) => _cancel(),
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
+          onTap: disabled ? null : Pulse.tap.play,
           dragStartBehavior: DragStartBehavior.down,
           onHorizontalDragStart: disabled ? null : _start,
           onHorizontalDragUpdate: disabled
@@ -124,19 +128,11 @@ class _UnlockSliderState extends State<UnlockSlider>
                     borderRadius: BorderRadius.circular(20),
                   ),
                   child: Center(
-                    child: widget.busy
-                        ? const SizedBox.square(
-                            dimension: 22,
-                            child: CircularProgressIndicator(
-                              color: lime,
-                              strokeWidth: 2.5,
-                            ),
-                          )
-                        : const Icon(
-                            Icons.lock_open_rounded,
-                            size: 26,
-                            color: lime,
-                          ),
+                    child: const Icon(
+                      Icons.lock_open_rounded,
+                      size: 26,
+                      color: lime,
+                    ),
                   ),
                 ),
         ),
@@ -149,6 +145,7 @@ class _UnlockSliderState extends State<UnlockSlider>
     child: LayoutBuilder(
       builder: (_, constraints) {
         final width = constraints.maxWidth;
+        final finish = context.finish;
         final travel = width / 2 - 8;
         _plate.layout(Size(width, glassHeight));
         return AnimatedBuilder(
@@ -157,6 +154,7 @@ class _UnlockSliderState extends State<UnlockSlider>
             final target = widget.busy ? 1.0 : _progress.value;
             return GlassMotion(
               position: target,
+              scanning: widget.busy,
               builder: (pose) {
                 final stretch =
                     1 + .075 * pose.press + (pose.speed * .036).clamp(0, .16);
@@ -166,7 +164,7 @@ class _UnlockSliderState extends State<UnlockSlider>
                 final center = 8 + travel * (.5 + pose.position);
                 final origin = Offset(center - w / 2, (glassHeight - h) / 2);
                 return CustomPaint(
-                  painter: GlassBed(ribbed: true, pose: pose),
+                  painter: GlassBed(day: finish.day, ribbed: true, pose: pose),
                   child: Stack(
                     clipBehavior: Clip.none,
                     alignment: Alignment.center,
@@ -179,7 +177,9 @@ class _UnlockSliderState extends State<UnlockSlider>
                             right
                                 ? Icons.lock_open_rounded
                                 : Icons.lock_rounded,
-                            color: const Color(0xff979490),
+                            color: finish.day
+                                ? finish.secondary
+                                : const Color(0xff979490),
                             size: 29,
                           ),
                         ),
@@ -197,8 +197,8 @@ class _UnlockSliderState extends State<UnlockSlider>
                               fit: BoxFit.scaleDown,
                               child: Text(
                                 label,
-                                style: const TextStyle(
-                                  color: glassInk,
+                                style: TextStyle(
+                                  color: finish.text,
                                   fontSize: 14,
                                   fontWeight: FontWeight.w600,
                                 ),
@@ -241,25 +241,17 @@ class _UnlockSliderState extends State<UnlockSlider>
                             child: CustomPaint(
                               painter: GlassLens(
                                 pose: pose,
+                                day: finish.day,
+                                scanning: widget.busy,
                                 plate: _plate,
                                 origin: origin,
                               ),
-                              child: widget.busy
-                                  ? const Center(
-                                      child: SizedBox.square(
-                                        dimension: 50,
-                                        child: CircularProgressIndicator(
-                                          strokeWidth: 2,
-                                          color: glassInk,
-                                        ),
-                                      ),
-                                    )
-                                  : _plate.shader == null
+                              child: _plate.shader == null
                                   ? Icon(
                                       target >= _threshold
                                           ? Icons.lock_open_rounded
                                           : Icons.lock_rounded,
-                                      color: glassInk,
+                                      color: finish.text,
                                       size: 33,
                                     )
                                   : null,
@@ -288,7 +280,9 @@ class _UnlockSliderState extends State<UnlockSlider>
   @override
   Widget build(BuildContext context) {
     final disabled = widget.onConfirm == null || widget.busy;
-    final label = widget.busy ? 'Unlocking…' : 'Slide to unlock';
+    final label = widget.busy
+        ? widget.stage ?? 'Unlocking…'
+        : 'Slide to unlock';
 
     return Semantics(
       button: true,

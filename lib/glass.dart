@@ -3,9 +3,10 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 
+import 'appearance.dart';
 import 'glass_motion.dart';
 
-/// Dark, ribbed glass from the Magnetic Theme and Confirm controls.
+/// Ribbed glass from the Magnetic Theme and Confirm controls.
 const glassHeight = 96.0;
 const lockBlue = Color(0xff62adff);
 const unlockGreen = Color(0xff32e4a4);
@@ -62,14 +63,15 @@ class GlassPlate {
     shader!.setImageSampler(0, _image!);
   }
 
-  void refract(Canvas c, Size size, double center) {
+  void refract(Canvas c, Size size, double center, bool day) {
     final lens = shader!;
     lens
       ..setFloat(0, size.width)
       ..setFloat(1, size.height)
       ..setFloat(2, _size!.width)
       ..setFloat(3, _size!.height)
-      ..setFloat(4, center);
+      ..setFloat(4, center)
+      ..setFloat(5, day ? 1 : 0);
     c.drawRect(Offset.zero & size, Paint()..shader = lens);
   }
 
@@ -80,9 +82,9 @@ class GlassPlate {
 }
 
 class GlassBed extends CustomPainter {
-  const GlassBed({this.ribbed = false, required this.pose});
+  const GlassBed({this.day = false, this.ribbed = false, required this.pose});
   final GlassPose pose;
-  final bool ribbed;
+  final bool ribbed, day;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -95,11 +97,13 @@ class GlassBed extends CustomPainter {
     canvas.drawRRect(
       pill,
       paint
-        ..shader = const LinearGradient(
+        ..shader = LinearGradient(
           begin: Alignment.topCenter,
           end: Alignment.bottomCenter,
-          colors: [Color(0xff040406), Color(0xff0b0b0e), Color(0xff111114)],
-          stops: [0, .43, 1],
+          colors: day
+              ? const [Color(0xffc9c0b1), Color(0xffd4ccbf), Color(0xffe0d8cd)]
+              : const [Color(0xff040406), Color(0xff0b0b0e), Color(0xff111114)],
+          stops: const [0, .43, 1],
         ).createShader(rect),
     );
     canvas.save();
@@ -109,12 +113,12 @@ class GlassBed extends CustomPainter {
       ..style = PaintingStyle.stroke
       ..strokeWidth = 5
       ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 4)
-      ..color = const Color(0xbe000000);
+      ..color = day ? const Color(0x52645033) : const Color(0xbe000000);
     canvas.drawRRect(pill.shift(const Offset(0, 2)), paint);
     if (ribbed) {
       paint
         ..maskFilter = null
-        ..color = const Color(0x1dffffff)
+        ..color = day ? const Color(0x3028231c) : const Color(0x1dffffff)
         ..strokeWidth = .9;
       for (
         var x = size.width / 2;
@@ -134,10 +138,12 @@ class GlassBed extends CustomPainter {
       paint
         ..maskFilter = null
         ..strokeWidth = .8
-        ..shader = const LinearGradient(
+        ..shader = LinearGradient(
           begin: Alignment.topCenter,
           end: Alignment.bottomCenter,
-          colors: [Colors.black, Color(0x1cffffff)],
+          colors: day
+              ? const [Color(0x50645033), Colors.white]
+              : const [Colors.black, Color(0x1cffffff)],
         ).createShader(rect)
         ..color = Colors.white,
     );
@@ -152,7 +158,8 @@ class GlassBed extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(GlassBed old) => old.ribbed != ribbed || old.pose != pose;
+  bool shouldRepaint(GlassBed old) =>
+      old.day != day || old.ribbed != ribbed || old.pose != pose;
 }
 
 Shader _spot(Offset point, double radius, double alpha) => ui.Gradient.radial(
@@ -228,14 +235,41 @@ Path _wave(Size size, double fill, double phase, {bool back = false}) {
     ..close();
 }
 
+enum ConfirmationTone {
+  locked(unlockGreen, Color(0xff072b20), [
+    Color(0xff7bd9b7),
+    Color(0xff0ab07b),
+    Color(0xff05a572),
+    Color(0xff2bac80),
+    Color(0xff158766),
+  ]),
+  unlocked(lockBlue, Color(0xff061f39), [
+    Color(0xffb0dcff),
+    Color(0xff68baff),
+    Color(0xff499ff7),
+    Color(0xff67aff6),
+    Color(0xff357dc6),
+  ]);
+
+  const ConfirmationTone(this.glow, this.ink, this.colors);
+  final Color glow, ink;
+  final List<Color> colors;
+}
+
 class GlassLens extends CustomPainter {
   const GlassLens({
     required this.pose,
+    this.day = false,
+    this.fluted = true,
+    this.scanning = false,
     this.plate,
     this.origin = Offset.zero,
+    this.tone = ConfirmationTone.locked,
     this.confirmation,
   });
+  final ConfirmationTone tone;
   final double? confirmation;
+  final bool day, fluted, scanning;
   final GlassPlate? plate;
   final Offset origin;
   final GlassPose pose;
@@ -248,24 +282,33 @@ class GlassLens extends CustomPainter {
     final rect = Offset.zero & size;
     final pill = RRect.fromRectAndRadius(rect, Radius.circular(h / 2));
     final p = Paint()
-      ..color = const Color(0xbf000000)
+      ..color = day ? const Color(0x4860513a) : const Color(0xbf000000)
       ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 5);
     c.drawRRect(pill.shift(const Offset(1, 4)), p);
     p
       ..maskFilter = null
       ..color = Colors.white
-      ..shader = const LinearGradient(
+      ..shader = LinearGradient(
         begin: Alignment.topCenter,
         end: Alignment.bottomCenter,
-        colors: [
-          Color(0xff494545),
-          Color(0xff302e2e),
-          Color(0xff151518),
-          Color(0xff0c0c0f),
-          Color(0xff17171b),
-          Color(0xff171719),
-        ],
-        stops: [0, .075, .3, .51, .88, 1],
+        colors: day
+            ? const [
+                Color(0xfff2efe9),
+                Color(0xffe7e3db),
+                Color(0xffdcd6cc),
+                Color(0xffd7cfc3),
+                Color(0xffe8e4dc),
+                Color(0xffe5e0d6),
+              ]
+            : const [
+                Color(0xff494545),
+                Color(0xff302e2e),
+                Color(0xff151518),
+                Color(0xff0c0c0f),
+                Color(0xff17171b),
+                Color(0xff171719),
+              ],
+        stops: const [0, .075, .3, .51, .88, 1],
       ).createShader(rect);
     c.drawRRect(pill, p);
     c.save();
@@ -281,8 +324,8 @@ class GlassLens extends CustomPainter {
       ..shader = null
       ..style = PaintingStyle.stroke;
     if (plate?.shader != null) {
-      plate!.refract(c, size, origin.dx + w / 2);
-    } else {
+      plate!.refract(c, size, origin.dx + w / 2, day);
+    } else if (fluted) {
       for (var side = 0; side < 2; side++) {
         c.save();
         if (side == 1) {
@@ -290,7 +333,7 @@ class GlassLens extends CustomPainter {
           c.scale(-1, 1);
         }
         p
-          ..color = const Color(0x36ffffff)
+          ..color = day ? const Color(0x3028231c) : const Color(0x36ffffff)
           ..strokeWidth = 1.2;
         c.drawOval(
           Rect.fromCenter(
@@ -305,7 +348,7 @@ class GlassLens extends CustomPainter {
           final x = h * .09 + i * pitch;
           final bend = slider ? (5 - i) * h * .048 : h * .1;
           p
-            ..color = glassInk.withValues(
+            ..color = (day ? const Color(0xff28231c) : glassInk).withValues(
               alpha: slider ? .14 : .23 * math.pow(1 - i / 7, 1.8),
             )
             ..strokeWidth = slider ? 1.1 : .9;
@@ -320,30 +363,44 @@ class GlassLens extends CustomPainter {
         c.restore();
       }
     }
+    if (scanning) {
+      // A travelling reflection marks an outstanding request without claiming a percentage.
+      final x = ((pose.phase / (2 * math.pi)) % 1 * 1.9 - .45) * w;
+      final tint = day ? const Color(0xff0c966e) : unlockGreen;
+      c.drawRect(
+        rect,
+        Paint()
+          ..shader = LinearGradient(
+            begin: const Alignment(-1, -.25),
+            end: const Alignment(1, .25),
+            colors: [
+              tint.withValues(alpha: 0),
+              tint.withValues(alpha: .24),
+              Colors.white.withValues(alpha: .48),
+              tint.withValues(alpha: .13),
+              tint.withValues(alpha: 0),
+            ],
+            stops: const [0, .4, .56, .65, 1],
+          ).createShader(Rect.fromLTWH(x - w * .36, 0, w * .72, h)),
+      );
+    }
     if (confirmation != null) {
-      // Magnetic's mint lens. A concentric ripple stays centered on the
-      // control, so confirmation never suggests that a drag has started.
+      // A stationary ripple and the halo share the next control's color.
       p
         ..style = PaintingStyle.fill
         ..color = Colors.white
-        ..shader = const LinearGradient(
+        ..shader = LinearGradient(
           begin: Alignment.topCenter,
           end: Alignment.bottomCenter,
-          colors: [
-            Color(0xff7bd9b7),
-            Color(0xff0ab07b),
-            Color(0xff05a572),
-            Color(0xff2bac80),
-            Color(0xff158766),
-          ],
-          stops: [0, .36, .7, .91, 1],
+          colors: tone.colors,
+          stops: const [0, .36, .7, .91, 1],
         ).createShader(rect);
       c.drawRect(rect, p);
       c.drawRect(
         rect,
         p
           ..shader = const LinearGradient(
-            colors: [Color(0x2b019960), Color(0x00baffd6), Color(0x4374f5c7)],
+            colors: [Color(0x19000000), Color(0x00ffffff), Color(0x39ffffff)],
             stops: [0, .55, 1],
           ).createShader(rect),
       );
@@ -450,9 +507,13 @@ class GlassLens extends CustomPainter {
 
   @override
   bool shouldRepaint(GlassLens old) =>
+      old.day != day ||
+      old.fluted != fluted ||
+      old.scanning != scanning ||
       old.pose != pose ||
       old.origin != origin ||
       old.plate != plate ||
+      old.tone != tone ||
       old.confirmation != confirmation;
 }
 
@@ -463,12 +524,16 @@ class GlassButton extends StatelessWidget {
     required this.label,
     required this.icon,
     required this.progress,
+    this.compact = false,
+    this.tone = ConfirmationTone.locked,
     this.confirmation,
   });
   final VoidCallback? onPressed;
   final String label;
   final IconData icon;
   final double progress;
+  final bool compact;
+  final ConfirmationTone tone;
   final double? confirmation;
 
   @override
@@ -476,6 +541,9 @@ class GlassButton extends StatelessWidget {
     fill: progress,
     builder: (pose) {
       final dy = 2 * pose.press;
+      final day = context.finish.day;
+      final type = day ? context.finish.text : glassInk;
+      final inset = compact ? 5.0 : 8.0;
       final scale =
           1 -
           .026 * pose.press +
@@ -484,10 +552,8 @@ class GlassButton extends StatelessWidget {
         onPressed: onPressed,
         style:
             TextButton.styleFrom(
-              foregroundColor: glassInk,
-              disabledForegroundColor: confirmation == null
-                  ? glassInk
-                  : const Color(0xff072b20),
+              foregroundColor: type,
+              disabledForegroundColor: confirmation == null ? type : tone.ink,
               textStyle: const TextStyle(
                 fontFamily: 'Roboto',
                 fontSize: 18,
@@ -500,12 +566,12 @@ class GlassButton extends StatelessWidget {
         label: FittedBox(fit: BoxFit.scaleDown, child: Text(label)),
       );
       return CustomPaint(
-        painter: GlassBed(pose: pose),
+        painter: GlassBed(day: day, pose: pose),
         child: SizedBox(
-          height: glassHeight,
+          height: compact ? 68 : glassHeight,
           width: double.infinity,
           child: Padding(
-            padding: const EdgeInsets.all(8),
+            padding: EdgeInsets.all(inset),
             child: Transform.translate(
               offset: Offset(0, dy),
               child: Transform.scale(
@@ -513,7 +579,9 @@ class GlassButton extends StatelessWidget {
                 child: CustomPaint(
                   painter: GlassLens(
                     pose: pose,
-                    origin: Offset(8, 8 + dy),
+                    day: day,
+                    origin: Offset(inset, inset + dy),
+                    tone: tone,
                     confirmation: confirmation,
                   ),
                   child: pose.fill == 0 || confirmation != null
@@ -521,7 +589,7 @@ class GlassButton extends StatelessWidget {
                       : ShaderMask(
                           blendMode: BlendMode.srcIn,
                           shaderCallback: (bounds) => LinearGradient(
-                            colors: const [Color(0xff28180c), glassInk],
+                            colors: [const Color(0xff28180c), type],
                             stops: [pose.fill, pose.fill],
                           ).createShader(bounds),
                           child: button,
@@ -590,6 +658,9 @@ class _GlassConfirmationState extends State<GlassConfirmation>
     animation: _flash,
     builder: (context, _) {
       final t = MediaQuery.disableAnimationsOf(context) ? 1.0 : _flash.value;
+      final tone = widget.verified == false
+          ? ConfirmationTone.unlocked
+          : ConfirmationTone.locked;
       final age = t * .96 - (_finishWave ? .18 : 0);
       final incoming = const Interval(
         .73,
@@ -610,9 +681,7 @@ class _GlassConfirmationState extends State<GlassConfirmation>
             right: -24,
             bottom: -24,
             child: IgnorePointer(
-              child: CustomPaint(
-                painter: GlassHalo(widget.light, widget.busy, glow),
-              ),
+              child: CustomPaint(painter: GlassHalo(glow, tone)),
             ),
           ),
           if (t < 1)
@@ -624,6 +693,7 @@ class _GlassConfirmationState extends State<GlassConfirmation>
                 icon: Icons.check_rounded,
                 label: widget.verified == true ? 'Locked' : 'Unlocked',
                 progress: 1,
+                tone: tone,
                 confirmation: age < 0 ? null : age,
               ),
             ),
@@ -635,6 +705,18 @@ class _GlassConfirmationState extends State<GlassConfirmation>
               opacity: incoming,
               child: widget.child,
             ),
+          if (widget.light != null && incoming > 0)
+            Positioned.fill(
+              child: IgnorePointer(
+                child: CustomPaint(
+                  painter: InnerLight(
+                    widget.light!,
+                    incoming * (widget.busy ? 1 : .77),
+                    context.finish.day,
+                  ),
+                ),
+              ),
+            ),
         ],
       );
     },
@@ -642,9 +724,8 @@ class _GlassConfirmationState extends State<GlassConfirmation>
 }
 
 class GlassHalo extends CustomPainter {
-  const GlassHalo(this.light, this.busy, this.glow);
-  final Color? light;
-  final bool busy;
+  const GlassHalo(this.glow, this.tone);
+  final ConfirmationTone tone;
   final double glow;
 
   @override
@@ -679,13 +760,55 @@ class GlassHalo extends CustomPainter {
       );
     }
 
-    if (light != null && glow < 1) {
-      shine(light!, (busy ? .43 : .27) * (1 - glow));
-    }
-    if (glow > 0) shine(const Color(0xff0ae8a5), glow);
+    if (glow > 0) shine(tone.glow, glow);
   }
 
   @override
-  bool shouldRepaint(GlassHalo old) =>
-      old.light != light || old.busy != busy || old.glow != glow;
+  bool shouldRepaint(GlassHalo old) => old.tone != tone || old.glow != glow;
+}
+
+/// Recessed strip under the lower bevel. All light, including blur, stays inside.
+class InnerLight extends CustomPainter {
+  const InnerLight(this.color, this.power, this.day);
+  final Color color;
+  final double power;
+  final bool day;
+  @override
+  void paint(Canvas canvas, Size size) {
+    final bounds = Offset.zero & size;
+    final track = RRect.fromRectAndRadius(
+      bounds,
+      Radius.circular(size.height / 2),
+    );
+    final tint = day ? Color.lerp(color, Colors.black, .23)! : color;
+    canvas.save();
+    canvas.clipRRect(track.deflate(1));
+    final lip = track.deflate(5);
+    void light(double width, double blur, double strength, Color hue) {
+      final p = Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = width
+        ..shader = LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [
+            hue.withValues(alpha: 0),
+            hue.withValues(alpha: strength * power * .35),
+            hue.withValues(alpha: strength * power),
+          ],
+          stops: const [.58, .86, 1],
+        ).createShader(bounds);
+      if (blur > 0) p.maskFilter = MaskFilter.blur(BlurStyle.normal, blur);
+      canvas.drawRRect(lip, p);
+    }
+
+    light(25, 13, .47, tint);
+    light(7, 4, .66, tint);
+    light(1.65, 0, .97, Color.lerp(tint, Colors.white, day ? 0 : .45)!);
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(InnerLight old) =>
+      old.color != color || old.power != power || old.day != day;
 }

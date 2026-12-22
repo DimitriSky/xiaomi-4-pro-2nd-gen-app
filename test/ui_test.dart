@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:scooter_key/main.dart';
 import 'package:scooter_key/art.dart';
+import 'package:scooter_key/appearance.dart';
 import 'package:scooter_key/glass.dart';
 import 'package:scooter_key/protocol.dart';
 import 'package:scooter_key/scooter.dart';
@@ -166,6 +167,7 @@ void main() {
         .whereType<GlassHalo>()
         .single;
     expect(halo.glow, greaterThan(.8));
+    expect(halo.tone, ConfirmationTone.locked);
     expect(tester.getSize(find.byType(GlassConfirmation)), const Size(346, 96));
     await snapshot('success');
     await tester.pumpAndSettle();
@@ -287,6 +289,31 @@ void main() {
         await tester.tap(find.byTooltip('Settings'));
         await tester.pumpAndSettle();
         await capture('settings');
+        await tester.tap(find.text('Light glass'));
+        await tester.pumpAndSettle();
+        expect(d.preferences.finish, Finish.light);
+        await capture('light-settings');
+        await tester.scrollUntilVisible(
+          find.text('Play unlock'),
+          140,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await tester.pumpAndSettle();
+        await capture('sounds');
+        await tester.pageBack();
+        await tester.pumpAndSettle();
+        await capture('light');
+        await tester.tap(find.byTooltip('Settings'));
+        await tester.pumpAndSettle();
+        await tap('Original');
+        expect(d.preferences.finish, Finish.original);
+        await tester.pageBack();
+        await tester.pumpAndSettle();
+        await capture('original');
+        await tester.tap(find.byTooltip('Settings'));
+        await tester.pumpAndSettle();
+        await tap('Dark glass');
+        expect(d.preferences.finish, Finish.dark);
         await tester.pageBack();
         await tester.pumpAndSettle();
       }
@@ -321,6 +348,20 @@ void main() {
       await drag.moveBy(Offset(track.width * .50, 0));
       await tester.pump();
       await drag.up();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 80));
+      final blue = tester
+          .widgetList<CustomPaint>(find.byType(CustomPaint))
+          .map((p) => p.painter)
+          .whereType<GlassHalo>()
+          .single;
+      expect(blue.tone, ConfirmationTone.unlocked);
+      expect(blue.glow, greaterThan(.6));
+      expect(
+        tester.widget<GlassButton>(find.byType(GlassButton)).tone,
+        blue.tone,
+      );
+      await capture('unlock-success');
       await tester.pumpAndSettle();
 
       expect(find.text('Unlocked'), findsOneWidget);
@@ -330,6 +371,19 @@ void main() {
         lockBlue,
       );
       await capture('unlocked');
+      if (size.width == 390) {
+        await tester.tap(find.byTooltip('Settings'));
+        await tester.pumpAndSettle();
+        await tap('Light glass');
+        await tester.pageBack();
+        await tester.pumpAndSettle();
+        await capture('light-unlocked');
+        await tester.tap(find.byTooltip('Settings'));
+        await tester.pumpAndSettle();
+        await tap('Dark glass');
+        await tester.pageBack();
+        await tester.pumpAndSettle();
+      }
       // Lock motor remains a regular button.
       await tester.tap(find.text('Lock motor'));
       await tester.pump();

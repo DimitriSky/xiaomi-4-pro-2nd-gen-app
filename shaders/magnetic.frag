@@ -6,6 +6,7 @@ precision highp float;
 uniform vec2 lens;
 uniform vec2 plate;
 uniform float center;
+uniform float day;
 uniform sampler2D markings;
 out vec4 fragColor;
 
@@ -26,6 +27,7 @@ void main() {
   vec3 icon = vec3(samplePlate(q + shift), samplePlate(q), samplePlate(q - shift));
   float rib = abs(fract((q.x - plate.x * .5) / (plate.y * 19. / 234.) + .5) - .5);
   float stripe = (1. - smoothstep(.0, .079, rib)) * .25;
-  vec3 light = max(vec3(stripe), icon) * vec3(.973, .961, .941);
-  fragColor = vec4(light, max(light.r, max(light.g, light.b)));
+  vec3 coverage = max(vec3(stripe), icon);
+  vec3 light = coverage * mix(vec3(.973, .961, .941), vec3(.157, .137, .11), day);
+  fragColor = vec4(light, max(coverage.r, max(coverage.g, coverage.b)));
 }

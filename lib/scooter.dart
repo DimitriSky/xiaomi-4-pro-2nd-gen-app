@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
+import 'appearance.dart';
 import 'bluetooth.dart';
 import 'feedback.dart';
 import 'protocol.dart';
@@ -101,9 +102,13 @@ class Vault {
 
 class Preferences {
   final double divider;
+  final Finish finish;
+  final MotorSound motorSound;
   final bool glass, alerts, showBattery, lockLight, unlockLight;
   const Preferences({
     this.divider = 2,
+    this.finish = Finish.dark,
+    this.motorSound = MotorSound.metal,
     this.glass = true,
     this.alerts = true,
     this.showBattery = true,
@@ -115,6 +120,14 @@ class Preferences {
     final map = jsonDecode(raw) as Map;
     final divisor = (map['divider'] as num?)?.toDouble();
     return Preferences(
+      motorSound: MotorSound.values.firstWhere(
+        (s) => s.name == map['motorSound'],
+        orElse: () => MotorSound.metal,
+      ),
+      finish: Finish.values.firstWhere(
+        (f) => f.name == map['finish'],
+        orElse: () => Finish.dark,
+      ),
       divider: divisor != null && divisor.isFinite && divisor > 0 ? divisor : 2,
       glass: map['glass'] != false,
       alerts: map['alerts'] != false,
@@ -126,6 +139,8 @@ class Preferences {
 
   String encode() => jsonEncode({
     'divider': divider,
+    'finish': finish.name,
+    'motorSound': motorSound.name,
     'glass': glass,
     'alerts': alerts,
     'showBattery': showBattery,
@@ -184,7 +199,20 @@ class Dashboard extends ChangeNotifier {
       notifications = notifications ?? ChargeNotifications(),
       vault = vault ?? Vault();
   final ChargeNotifications notifications;
-  Preferences preferences = const Preferences();
+  final appearance = ValueNotifier(Finish.dark);
+  Preferences _preferences = const Preferences();
+  Preferences get preferences => _preferences;
+  set preferences(Preferences value) {
+    _preferences = value;
+    appearance.value = value.finish;
+  }
+
+  @override
+  void dispose() {
+    appearance.dispose();
+    super.dispose();
+  }
+
   ChargeStats stats = const ChargeStats();
   ChargeAlert _alert = ChargeAlert();
   bool get chargeReached => preferences.alerts && _alert.reached;
@@ -245,10 +273,19 @@ class Dashboard extends ChangeNotifier {
   // after the current poll field, without dropping the authenticated link.
   Session? _warm;
   Timer? _pollTimer, _backgroundRelease;
+  static const _grace = Duration(seconds: 5);
+  Completer<void>? _readResume;
+
+  void _endGrace() {
+    _backgroundRelease?.cancel();
+    _readResume?.complete();
+    _readResume = null;
+  }
+
   Future<void>? _polling;
   Future<void> _closing = Future.value();
   Future<void> release() {
-    _backgroundRelease?.cancel();
+    _endGrace();
     _pollTimer?.cancel();
     _stopMonitoring();
     final previous = _warm;
@@ -399,16 +436,22 @@ class Dashboard extends ChangeNotifier {
     _pollTimer?.cancel();
     if (busy || _warm == null) {
       unawaited(release());
+      if (busy && readingStatus && paired) {
+        // Hold a discovery result across a short app switch. Never start
+        // the next Bluetooth operation while the dashboard is hidden.
+        _readResume = Completer<void>();
+        _backgroundRelease = Timer(_grace, _endGrace);
+      }
     } else {
       // No motor operations or polling during a brief task switch. A longer
       // absence releases the scooter's single BLE slot to other clients.
-      _backgroundRelease = Timer(const Duration(seconds: 5), release);
+      _backgroundRelease = Timer(_grace, release);
     }
   }
 
   void resume() {
-    _backgroundRelease?.cancel();
     foreground = true;
+    _endGrace();
   }
 
   // Returning to the app checks the current session. Only a failed check
@@ -427,7 +470,8 @@ class Dashboard extends ChangeNotifier {
   }
 
   void _motorSound(bool locked) =>
-      (locked ? MagneticSound.lock : MagneticSound.unlock).play();
+      (locked ? preferences.motorSound.lock : preferences.motorSound.unlock)
+          .play();
 
   Future<void> reconnect() => run(forceReconnect: true);
   bool readingStatus = false;
@@ -494,7 +538,15 @@ class Dashboard extends ChangeNotifier {
     readingStatus = desired == null;
     verified = false;
     final generation = _generation;
-    bool active() => foreground && _generation == generation;
+    // Only a read of an already paired scooter can span a background event.
+    // Key replacement and motor requests retain their original generation.
+    final readOnly = desired == null && setup == null;
+    bool active() => foreground && (readOnly || _generation == generation);
+    Future<bool> canContinue() async {
+      if (readOnly && !foreground) await _readResume?.future;
+      return active();
+    }
+
     Link? link;
     bool sent = false, fetchStats = false;
     final elapsed = Stopwatch()..start();
@@ -505,7 +557,7 @@ class Dashboard extends ChangeNotifier {
       if (_polling != null) {
         _stage('Checking connection…');
         await _polling;
-        if (!active()) return;
+        if (!await canContinue()) return;
         error = null;
       }
 
@@ -525,7 +577,9 @@ class Dashboard extends ChangeNotifier {
             : (profile?.mac ?? normalizeMac(profile?.id));
         String foundId;
         String? foundMac;
-        if (!active()) throw const Trouble('Connection interrupted.');
+        if (!await canContinue()) {
+          throw const Trouble('Connection interrupted.');
+        }
         bleTiming('scan');
         radio
           ..targetMac = targetMac
@@ -538,15 +592,20 @@ class Dashboard extends ChangeNotifier {
         } finally {
           radio.targetMac = null;
         }
-        if (!active()) {
+        if (!await canContinue()) {
           throw const Trouble('Scan interrupted. Tap Reconnect.');
         }
         _stage('Connecting…');
         link = await radio.connect(foundId);
-        if (!active()) throw const Trouble('Connection interrupted.');
+        if (!await canContinue()) {
+          throw const Trouble('Connection interrupted.');
+        }
         final openedSession = Session(link!);
         _stage('Verifying your key…');
         await openedSession.authenticate(owner);
+        if (!await canContinue()) {
+          throw const Trouble('Connection interrupted.');
+        }
         bleTiming('authenticated ${elapsed.elapsedMilliseconds}ms');
         return (session: openedSession, id: foundId, mac: foundMac);
       }
@@ -607,7 +666,7 @@ class Dashboard extends ChangeNotifier {
             scooterName = cleanName;
             savedFormat = setup.format;
           }
-          if (!active()) return;
+          if (!await canContinue()) return;
           if (setup != null) {
             _alert = ChargeAlert();
             data = null;

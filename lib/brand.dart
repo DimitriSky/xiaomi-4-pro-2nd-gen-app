@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import 'art.dart';
+import 'appearance.dart';
 
 // Shagogo's shuffled letter entrances, adapted to the ScooterKey mark.
 class ScooterBrand extends StatefulWidget {
@@ -40,7 +41,7 @@ class _ScooterBrandState extends State<ScooterBrand>
   Widget build(BuildContext context) => FittedBox(
     fit: BoxFit.scaleDown,
     alignment: Alignment.centerLeft,
-    child: _Mark(intro, motion),
+    child: _Mark(intro, motion, context.finish),
   );
 }
 
@@ -63,22 +64,23 @@ class _LogoBag {
 }
 
 class _Mark extends StatelessWidget {
-  const _Mark(this.intro, this.motion);
+  const _Mark(this.intro, this.motion, this.finish);
+  final Finish finish;
   final _LogoMotion motion;
 
   static const name = 'ScooterKey';
-  static const style = TextStyle(
+  TextStyle get style => TextStyle(
     fontSize: 22,
     fontWeight: FontWeight.w800,
     letterSpacing: -.95,
-    color: paper,
+    color: finish.text,
   );
   final Animation<double> intro;
 
   @override
   Widget build(BuildContext context) {
     final animation = intro;
-    const word = Text(name, style: style);
+    final word = Text(name, style: style);
     if (MediaQuery.disableAnimationsOf(context)) {
       return logo(word, 1);
     }
@@ -202,7 +204,11 @@ class _Mark extends StatelessWidget {
             child: Text(
               name[index],
               style: style.copyWith(
-                color: Color.lerp(lime, paper, Curves.easeInOut.transform(t))!,
+                color: Color.lerp(
+                  finish.accent,
+                  finish.text,
+                  Curves.easeInOut.transform(t),
+                )!,
               ),
             ),
           ),

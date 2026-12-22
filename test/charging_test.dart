@@ -1,7 +1,11 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:scooter_key/charging.dart';
+import 'package:scooter_key/appearance.dart';
+import 'package:scooter_key/feedback.dart';
 import 'package:scooter_key/main.dart';
 import 'package:scooter_key/glass.dart';
 import 'package:scooter_key/protocol.dart';
@@ -19,6 +23,19 @@ class ReconnectRadio extends FakeRadio {
     if (scans == 1) return peripheral;
     expectSync(peripheral.closed, isTrue);
     return next;
+  }
+}
+
+class PausedScanRadio extends ReconnectRadio {
+  final discovered = Completer<void>();
+  @override
+  Future<String> find(
+    String? expected,
+    Future<String?> Function(List<String>) select,
+  ) async {
+    final id = await super.find(expected, select);
+    if (scans == 2) await discovered.future;
+    return id;
   }
 }
 
@@ -157,6 +174,14 @@ void main() {
       await tester.pump();
       expect(d.busy, isTrue);
       expect(find.text('Unlocking…'), findsNothing);
+      expect(find.text('Reading status…'), findsNothing);
+      expect(find.text(d.progress!), findsNWidgets(2));
+      expect(
+        tester.widget<GlassButton>(find.byType(GlassButton)).onPressed,
+        isNull,
+      );
+      await tester.tap(find.byTooltip('Reconnect'));
+      await tester.pump();
       await d.reconnect();
       await tester.pumpAndSettle();
       expect(d.error, isNull);
@@ -166,6 +191,127 @@ void main() {
       expect(radio.peripheral.closed, isTrue);
       expect(radio.next.closed, isFalse);
       expect(radio.peripheral.writes + radio.next.writes, 0);
+      await d.release();
+    },
+  );
+
+  for (final duringPause in [true, false]) {
+    testWidgets(
+      'Full reconnect survives a quick switch when the scooter appears ${duringPause ? "during" : "after"} pause',
+      (tester) async {
+        final radio = PausedScanRadio();
+        final vault = MemoryVault()
+          ..saved = Profile('local-test-1234', fixtureOwner);
+        final d = Dashboard(vault: vault, radio: radio);
+        await tester.pumpWidget(ScooterApp(d));
+        await tester.pumpAndSettle();
+        await tester.ensureVisible(find.byTooltip('Reconnect'));
+        await tester.tap(find.byTooltip('Reconnect'));
+        await tester.pump(const Duration(milliseconds: 150));
+        expect(d.progress, 'Looking for your scooter…');
+        expect(radio.scans, 2);
+        final state = tester.binding.handleAppLifecycleStateChanged;
+        state(AppLifecycleState.paused);
+        if (duringPause) radio.discovered.complete();
+        await tester.pump(const Duration(seconds: 1));
+        expect(radio.next.pub, isEmpty);
+        state(AppLifecycleState.resumed);
+        if (!duringPause) radio.discovered.complete();
+        await tester.pumpAndSettle();
+        expect(d.error, isNull);
+        expect(radio.scans, 2);
+        expect(radio.peripheral.closed, isTrue);
+        expect(radio.next.closed, isFalse);
+        expect(d.data?.battery, 75);
+        expect(radio.next.writes + radio.peripheral.writes, 0);
+        await d.release();
+      },
+    );
+  }
+
+  testWidgets(
+    'A backgrounded motor request never resumes writing, even on a quick return',
+    (tester) async {
+      final radio = PausedScanRadio();
+      final vault = MemoryVault()
+        ..saved = Profile('local-test-1234', fixtureOwner);
+      final d = Dashboard(vault: vault, radio: radio);
+      await tester.pumpWidget(ScooterApp(d));
+      await tester.pumpAndSettle();
+      await d.release();
+      final lock = d.run(desired: true);
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(d.progress, 'Looking for your scooter…');
+      d.background();
+      d.resume();
+      radio.discovered.complete();
+      await tester.pumpAndSettle();
+      await lock;
+      expect(radio.next.pub, isEmpty);
+      expect(radio.next.writes + radio.peripheral.writes, 0);
+      expect(d.error, contains('interrupted'));
+      await d.release();
+    },
+  );
+
+  testWidgets('Paused reconnect expires and starts fresh on a late return', (
+    tester,
+  ) async {
+    final radio = PausedScanRadio();
+    final vault = MemoryVault()
+      ..saved = Profile('local-test-1234', fixtureOwner);
+    final d = Dashboard(vault: vault, radio: radio);
+    await tester.pumpWidget(ScooterApp(d));
+    await tester.pumpAndSettle();
+    final reconnect = d.reconnect();
+    await tester.pump(const Duration(milliseconds: 200));
+    d.background();
+    radio.discovered.complete();
+    await tester.pump(const Duration(seconds: 6));
+    await reconnect;
+    expect(d.busy, isFalse);
+    expect(radio.next.pub, isEmpty);
+    expect(radio.scans, 2);
+    d.resume();
+    final status = d.checkOnResume();
+    await tester.pumpAndSettle();
+    await status;
+    expect(d.error, isNull);
+    expect(radio.scans, 3);
+    expect(d.data?.battery, 75);
+    expect(radio.next.writes + radio.peripheral.writes, 0);
+    await d.release();
+  });
+
+  testWidgets(
+    'Unlock shows a moving reflection and the motor stage instead of a spinner',
+    (tester) async {
+      final radio = FakeRadio();
+      radio.peripheral.locked = true;
+      final vault = MemoryVault()
+        ..saved = Profile('local-test-1234', fixtureOwner);
+      final d = Dashboard(vault: vault, radio: radio);
+      await tester.pumpWidget(ScooterApp(d));
+      await tester.pumpAndSettle();
+      radio.peripheral.dropFirstReadReply = true;
+      final unlock = d.run(desired: false);
+      await tester.pump();
+      expect(d.busy, isTrue);
+      expect(find.byType(CircularProgressIndicator), findsNothing);
+      expect(find.text(d.progress!), findsNWidgets(2));
+      GlassLens handle() => tester
+          .widgetList<CustomPaint>(find.byType(CustomPaint))
+          .map((p) => p.painter)
+          .whereType<GlassLens>()
+          .singleWhere((p) => p.slider);
+      expect(handle().scanning, isTrue);
+      final before = handle().pose.phase;
+      await tester.pump(const Duration(milliseconds: 45));
+      expect(handle().pose.phase, greaterThan(before));
+      await tester.pumpAndSettle();
+      await unlock;
+      expect(d.data?.locked, isFalse);
+      expect(radio.peripheral.writes, 1);
       await d.release();
     },
   );
@@ -294,6 +440,155 @@ void main() {
     },
   );
 
+  testWidgets(
+    'Key settings pushes over Settings and returns without dropping the BLE link',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(390, 820);
+      addTearDown(tester.view.reset);
+      final vault = MemoryVault()
+        ..saved = Profile('local-test-1234', fixtureOwner);
+      final radio = FakeRadio();
+      final d = Dashboard(vault: vault, radio: radio);
+      await tester.pumpWidget(ScooterApp(d));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Settings'));
+      await tester.pumpAndSettle();
+      final key = find.text('Key settings');
+      await tester.scrollUntilVisible(
+        key,
+        180,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.pumpAndSettle();
+      final position = tester.getTopLeft(key);
+      await tester.tap(key);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 120));
+      expect(find.text('Settings'), findsOneWidget);
+      expect(find.text('ScooterKey'), findsNothing);
+      await tester.pumpAndSettle();
+      expect(find.text('Replace key'), findsOneWidget);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(find.text('Settings'), findsOneWidget);
+      expect(tester.getTopLeft(key), position);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(radio.scans, 1);
+      expect(radio.peripheral.closed, isFalse);
+      expect(radio.peripheral.writes, 0);
+      await d.release();
+    },
+  );
+
+  for (final glass in [true, false]) {
+    testWidgets(
+      'Reconnect displaces an active poll and repeated taps open one fresh session, glass=$glass',
+      (tester) async {
+        final vault = MemoryVault()
+          ..saved = Profile('local-test-1234', fixtureOwner)
+          ..settings = Preferences(glass: glass, alerts: false).encode();
+        final radio = ReconnectRadio();
+        final d = Dashboard(vault: vault, radio: radio);
+        await tester.pumpWidget(ScooterApp(d));
+        await tester.pumpAndSettle();
+        final old = radio.peripheral;
+        final initialReads = old.readTransfers;
+        await tester.ensureVisible(find.byTooltip('Reconnect'));
+        for (var i = 0; i < 100 && old.readTransfers == initialReads; i++) {
+          await tester.pump(const Duration(milliseconds: 50));
+        }
+        expect(old.readTransfers, greaterThan(initialReads));
+        await tester.tap(find.byTooltip('Reconnect'));
+        await tester.tap(find.byTooltip('Reconnect'));
+        await tester.pump();
+        expect(d.busy, isTrue);
+        expect(find.text(d.progress!), findsNWidgets(2));
+        await tester.pumpAndSettle();
+        expect(radio.scans, 2);
+        expect(old.closed, isTrue);
+        expect(radio.next.closed, isFalse);
+        expect(d.data?.battery, 75);
+        expect(d.error, isNull);
+        expect(old.writes + radio.next.writes, 0);
+        await d.release();
+      },
+    );
+  }
+
+  testWidgets(
+    'theme, toggles, divider, previews and back give one haptic per tap',
+    variant: TargetPlatformVariant.only(TargetPlatform.android),
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(390, 820);
+      addTearDown(tester.view.reset);
+      final messenger = tester.binding.defaultBinaryMessenger;
+      const feedback = MethodChannel('scooter/feedback');
+      final sounds = <String>[];
+      var pulses = 0;
+      messenger.setMockMethodCallHandler(feedback, (call) async {
+        if (call.method == 'sound') {
+          sounds.add((call.arguments as Map)['kind'] as String);
+        }
+        return null;
+      });
+      messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'HapticFeedback.vibrate') pulses++;
+        return null;
+      });
+      addTearDown(() {
+        messenger.setMockMethodCallHandler(feedback, null);
+        messenger.setMockMethodCallHandler(SystemChannels.platform, null);
+      });
+      final vault = MemoryVault()
+        ..settings = '{"divider":1.25,"finish":"future"}';
+      final d = Dashboard(vault: vault);
+      await tester.pumpWidget(ScooterApp(d));
+      await tester.pumpAndSettle();
+      expect(d.preferences.finish, Finish.dark);
+      expect(d.preferences.motorSound, MotorSound.metal);
+      Future<void> tap(Finder target) async {
+        final before = pulses;
+        await tester.tap(target);
+        await tester.pumpAndSettle();
+        expect(pulses, before + 1, reason: target.toString());
+      }
+
+      await tap(find.byTooltip('Settings'));
+      await tap(find.byTooltip('Increase divider'));
+      expect(d.preferences.divider, 1.3);
+      await tap(find.text('Light glass'));
+      await tap(find.text('Blue light on Lock'));
+      await tap(find.text('Green light on Unlock'));
+      await tap(find.text('Glass controls'));
+      final count = pulses;
+      await tester.tap(find.text('Green light on Unlock'));
+      await tester.pumpAndSettle();
+      expect(pulses, count);
+      await tester.scrollUntilVisible(
+        find.text('Play unlock'),
+        170,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.pumpAndSettle();
+      sounds.clear();
+      await tap(find.text('Play lock'));
+      await tap(find.text('Play unlock'));
+      await tap(find.text('Deep clunk'));
+      await tap(find.text('Play lock'));
+      await tap(find.text('Play unlock'));
+      expect(sounds, ['lock', 'unlock', 'deep_lock', 'deep_unlock']);
+      expect(d.data, isNull);
+      await tap(find.byType(BackButton));
+      final saved = await vault.preferences();
+      expect(saved.finish, Finish.light);
+      expect(saved.glass, isFalse);
+      expect(saved.motorSound, MotorSound.deep);
+    },
+  );
+
   testWidgets('settings validate, save and restore range, controls and alert', (
     tester,
   ) async {
@@ -314,12 +609,22 @@ void main() {
     );
     await tester.tap(find.byTooltip('Settings'));
     await tester.pumpAndSettle();
-    await tester.enterText(find.byType(TextField), '0');
+    expect(find.byType(TextField), findsNothing);
     expect(find.text('Save settings'), findsNothing);
     expect(d.preferences.divider, 2);
+    expect(find.text('19.1 km'), findsOneWidget);
+    await tester.tap(find.byTooltip('Decrease divider'));
     await tester.pumpAndSettle();
-    expect(find.textContaining('greater than zero'), findsOneWidget);
-    await tester.enterText(find.byType(TextField), '2,5');
+    expect(d.preferences.divider, 1.9);
+    await tester.tap(find.text('Reset'));
+    await tester.pumpAndSettle();
+    expect(d.preferences.divider, 2);
+    for (var i = 0; i < 5; i++) {
+      await tester.tap(find.byTooltip('Increase divider'));
+      await tester.pump();
+    }
+    await tester.pumpAndSettle();
+    expect(find.text('15.3 km'), findsOneWidget);
     expect(find.text('Appearance'), findsOneWidget);
     expect(d.preferences.lockLight && d.preferences.unlockLight, isTrue);
     await tester.tap(find.text('Blue light on Lock'));
@@ -330,7 +635,11 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Glass controls'));
     await tester.pumpAndSettle();
-    await tester.ensureVisible(find.text('90% charge alert'));
+    await tester.scrollUntilVisible(
+      find.text('90% charge alert'),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
     await tester.pumpAndSettle();
     await tester.tap(find.text('90% charge alert'));
     final details = find.text('Show battery details on dashboard');

@@ -192,7 +192,7 @@ private final class TactileFeedback {
         Note(989, 987.77, 0.48, 0.123, delay: 0.055, bend: 0.08, attack: 0.005),
         Note(1320, 1318.51, 0.42, 0.151, delay: 0.111, bend: 0.08, attack: 0.005),
       ]
-    case "lock", "unlock":
+    case "lock", "unlock", "deep_lock", "deep_unlock":
       let key = FlutterDartProject.lookupKey(forAsset: "assets/sounds/\(kind).wav")
       guard let url = Bundle.main.url(forResource: key, withExtension: nil),
         let file = try? AVAudioFile(forReading: url),

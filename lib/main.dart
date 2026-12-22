@@ -5,6 +5,8 @@ import 'package:flutter/services.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import 'appearance.dart';
+import 'surfaces.dart';
 import 'art.dart';
 import 'brand.dart';
 import 'readings.dart';
@@ -41,43 +43,23 @@ class ScooterApp extends StatelessWidget {
   const ScooterApp(this.controller, {this.authDriver, super.key});
 
   @override
-  Widget build(BuildContext context) => MaterialApp(
-    title: 'ScooterKey',
-    debugShowCheckedModeBanner: false,
-    theme: ThemeData(
-      useMaterial3: true,
-      brightness: Brightness.dark,
-      scaffoldBackgroundColor: ink,
-      colorScheme: ColorScheme.fromSeed(
-        seedColor: lime,
-        brightness: Brightness.dark,
-        primary: lime,
-        onPrimary: ink,
-        surface: panel,
-      ),
-      inputDecorationTheme: InputDecorationTheme(
-        filled: true,
-        fillColor: panel,
-        border: OutlineInputBorder(
-          borderSide: BorderSide.none,
-          borderRadius: BorderRadius.circular(18),
+  Widget build(BuildContext context) => ValueListenableBuilder<Finish>(
+    valueListenable: controller.appearance,
+    child: Home(controller, authDriver: authDriver),
+    builder: (_, finish, home) => Appearance(
+      finish,
+      child: MaterialApp(
+        title: 'ScooterKey',
+        debugShowCheckedModeBanner: false,
+        theme: finish.theme,
+        themeAnimationDuration: Duration.zero,
+        builder: (_, child) => AnnotatedRegion<SystemUiOverlayStyle>(
+          value: finish.overlay,
+          child: child!,
         ),
-      ),
-      filledButtonTheme: FilledButtonThemeData(
-        style: FilledButton.styleFrom(
-          minimumSize: const Size(double.infinity, 64),
-          textStyle: const TextStyle(
-            fontFamily: 'Roboto',
-            fontWeight: FontWeight.w700,
-            fontSize: 18,
-          ),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(21),
-          ),
-        ),
+        home: home,
       ),
     ),
-    home: Home(controller, authDriver: authDriver),
   );
 }
 
@@ -123,7 +105,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                   leading: const Icon(Icons.electric_scooter),
                   title: Text(s.displayTitle),
                   subtitle: Text(s.signalLabel),
-                  onTap: () => Navigator.pop(ctx, s.id),
+                  onTap: Tactile.button(() => Navigator.pop(ctx, s.id)),
                 ),
             ],
           ),
@@ -181,38 +163,45 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   bool _settingsOpen = false;
   Future<void> openSettings() async {
     _settingsOpen = true;
-    final editKey = await Navigator.push<bool>(
-      context,
-      MaterialPageRoute(builder: (_) => DashboardSettings(d)),
-    );
-    _settingsOpen = false;
-    if (mounted) setState(() => brandReplay++);
-    if (editKey == true && mounted) await openAdvancedSetup();
+    try {
+      await Navigator.push<void>(
+        context,
+        MaterialPageRoute(
+          builder: (_) =>
+              DashboardSettings(d, onKeySettings: openAdvancedSetup),
+        ),
+      );
+    } finally {
+      _settingsOpen = false;
+    }
   }
 
   Future<void> openAdvancedSetup() async {
     if (d.busy) return;
-    await d.release();
-    if (!mounted) return;
+    final paired = d.paired;
+    // Keep Settings and the authenticated session alive while inspecting the key.
+    // run(setup: ...) already releases the old session before verifying a new key.
     final result = await Navigator.push<SetupRequest>(
       context,
       MaterialPageRoute(builder: (_) => Setup(d)),
     );
-    if (result != null && mounted) {
+    if (!mounted) return;
+    if (_settingsOpen && (result != null || (paired && !d.paired))) {
+      Navigator.pop(context);
+    }
+    if (result != null) {
       await d.run(
         setup: result.key,
         setupMac: result.mac,
         setupName: result.name,
       );
-    } else if (mounted && d.paired && d.foreground) {
-      await d.run();
     }
   }
 
   int brandReplay = 0;
 
   @override
-  Widget build(BuildContext context) => Scaffold(
+  Widget build(BuildContext context) => AppScaffold(
     body: SafeArea(
       bottom: false,
       child: ListenableBuilder(
@@ -223,7 +212,9 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
           }
           final connected = d.paired || d.demo;
           final locked = d.data?.locked;
-          final accent = locked == false ? const Color(0xffbcd6ff) : lime;
+          final accent = locked == false
+              ? context.finish.blue
+              : context.finish.accent;
           final inset = MediaQuery.viewPaddingOf(context).bottom;
           final bottom = inset + 12;
           final height = d.preferences.glass ? glassHeight : 64.0;
@@ -240,11 +231,12 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                           onPressed: Tactile.button(d.preview),
                           child: const Text('Exit demo'),
                         ),
-                      IconButton.filledTonal(
+                      SurfaceIcon(
+                        tonal: true,
                         tooltip: 'Settings',
                         onPressed: d.busy ? null : Tactile.button(openSettings),
-                        style: IconButton.styleFrom(backgroundColor: panel),
-                        icon: const Icon(Icons.tune_rounded, color: paper),
+
+                        icon: const Icon(Icons.tune_rounded),
                       ),
                     ],
                   ),
@@ -295,17 +287,15 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       Align(
         alignment: Alignment.bottomCenter,
         child: DecoratedBox(
-          decoration: const BoxDecoration(
+          decoration: BoxDecoration(
             gradient: LinearGradient(
               begin: Alignment.topCenter,
               end: Alignment.bottomCenter,
               colors: [
-                Color(0x00101412),
-                ink,
-                Color(0xee101412),
-                Color(0x99101412),
+                for (final a in [0.0, 1.0, .93, .6])
+                  context.finish.base.withValues(alpha: a),
               ],
-              stops: [0, .22, .7, 1],
+              stops: const [0, .22, .7, 1],
             ),
           ),
           child: Padding(
@@ -335,10 +325,13 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
             padding: const EdgeInsets.only(top: 12),
             child: Semantics(
               liveRegion: true,
-              child: const Text(
+              child: Text(
                 '90% reached. Unplug to stop charging.',
                 textAlign: TextAlign.center,
-                style: TextStyle(color: lime, fontWeight: FontWeight.w700),
+                style: TextStyle(
+                  color: context.finish.accent,
+                  fontWeight: FontWeight.w700,
+                ),
               ),
             ),
           ),
@@ -353,7 +346,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                   ? '90% alert active'
                   : 'Keep the app open for the 90% alert',
               textAlign: TextAlign.center,
-              style: const TextStyle(color: muted, fontSize: 12),
+              style: TextStyle(color: context.finish.secondary, fontSize: 12),
             ),
           ),
         if (d.preferences.showBattery) ...[
@@ -361,7 +354,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
           BatteryDetails(d.stats),
         ],
       ] else if (!d.busy)
-        const Column(
+        Column(
           children: [
             Text(
               'Your phone is the key.',
@@ -377,37 +370,44 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
               child: Text(
                 'Lock and unlock your parked scooter over Bluetooth. Set up once, then use it offline.',
                 textAlign: TextAlign.center,
-                style: TextStyle(color: muted, fontSize: 16, height: 1.45),
+                style: TextStyle(
+                  color: context.finish.secondary,
+                  fontSize: 16,
+                  height: 1.45,
+                ),
               ),
             ),
           ],
         )
       else
         Center(
-          child: Text(d.progress!, style: const TextStyle(color: lime)),
+          child: Text(
+            d.progress!,
+            style: TextStyle(color: context.finish.accent),
+          ),
         ),
       if (d.error != null)
         Container(
           margin: const EdgeInsets.only(top: 14),
           padding: const EdgeInsets.all(14),
           decoration: BoxDecoration(
-            color: const Color(0xff3a2821),
+            color: context.finish.errorFill,
             borderRadius: BorderRadius.circular(16),
           ),
           child: Semantics(
             liveRegion: true,
             child: Text(
               d.error!,
-              style: const TextStyle(color: Color(0xffffc2a7), height: 1.4),
+              style: TextStyle(color: context.finish.danger, height: 1.4),
             ),
           ),
         ),
       if (!connected) ...[
         const SizedBox(height: 20),
-        FilledButton.icon(
+        SurfaceAction(
           onPressed: d.busy ? null : Tactile.button(openXiaomiSignIn),
-          icon: const Icon(Icons.login_rounded),
-          label: Text(d.busy ? 'Connecting…' : 'Sign in with Xiaomi'),
+          icon: Icons.login_rounded,
+          label: d.busy ? 'Connecting…' : 'Sign in with Xiaomi',
         ),
         const SizedBox(height: 4),
         Wrap(
@@ -416,16 +416,16 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
           children: [
             TextButton(
               onPressed: d.busy ? null : Tactile.button(openAdvancedSetup),
-              child: const Text(
+              child: Text(
                 'Advanced setup',
-                style: TextStyle(color: paper),
+                style: TextStyle(color: context.finish.text),
               ),
             ),
             TextButton(
               onPressed: d.busy ? null : Tactile.button(d.preview),
-              child: const Text(
+              child: Text(
                 'Try demo mode',
-                style: TextStyle(color: muted),
+                style: TextStyle(color: context.finish.secondary),
               ),
             ),
           ],
@@ -473,6 +473,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
           builder: (_, value, _) => CustomPaint(
             size: Size(double.infinity, height),
             painter: ScooterArt(
+              finish: context.finish,
               active: data?.locked != false,
               battery: data?.battery,
               range: d.range,
@@ -490,12 +491,9 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     final time = d.updated == null
         ? ''
         : TimeOfDay.fromDateTime(d.updated!).format(context);
-    return Container(
+    return SurfacePanel(
       padding: const EdgeInsets.fromLTRB(18, 16, 12, 16),
-      decoration: BoxDecoration(
-        color: panel,
-        borderRadius: BorderRadius.circular(26),
-      ),
+      radius: 26,
       child: Row(
         children: [
           Container(
@@ -558,16 +556,19 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                             : 'Last checked $time'),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(fontSize: 13, color: muted),
+                    style: TextStyle(
+                      fontSize: 13,
+                      color: context.finish.secondary,
+                    ),
                   ),
                 ],
               ),
             ),
           ),
-          IconButton(
+          SurfaceIcon(
             onPressed: d.busy ? null : Tactile.button(d.reconnect),
             tooltip: 'Reconnect',
-            icon: d.busy
+            icon: d.readingStatus
                 ? const SizedBox.square(
                     dimension: 20,
                     child: CircularProgressIndicator(strokeWidth: 2),
@@ -584,6 +585,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
         ? UnlockSlider(
             glass: d.preferences.glass,
             busy: d.busy,
+            stage: d.progress,
             onConfirm: d.busy ? null : () => d.run(desired: false),
           )
         : mainButton(
@@ -607,9 +609,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   }
 
   Widget mainButton({required bool reconnect, required Color accent}) {
-    final label = reconnect
-        ? (d.busy ? 'Reading status…' : 'Reconnect')
-        : (d.busy ? 'Please wait…' : 'Lock motor');
+    final label = d.progress ?? (reconnect ? 'Reconnect' : 'Lock motor');
     final icon = reconnect
         ? Icons.bluetooth_rounded
         : Icons.lock_outline_rounded;
@@ -626,6 +626,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
         icon: icon,
         progress: switch (d.progress) {
           null => 0,
+          'Checking connection…' => .08,
           'Looking for your scooter…' => .15,
           'Connecting…' => .32,
           'Verifying your key…' => .52,
@@ -639,7 +640,10 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       onPressed: action,
       icon: Icon(icon),
       label: Text(label),
-      style: FilledButton.styleFrom(backgroundColor: accent),
+      style: FilledButton.styleFrom(
+        backgroundColor: accent,
+        foregroundColor: context.finish.day ? Colors.white : null,
+      ),
     );
   }
 }
@@ -815,7 +819,7 @@ class _XiaomiSignInScreenState extends State<XiaomiSignInScreen> {
   }
 
   Future<void> _switchToAdvanced() async {
-    final res = await Navigator.pushReplacement<SetupRequest, SetupRequest>(
+    final res = await Navigator.push<SetupRequest>(
       context,
       MaterialPageRoute(builder: (_) => Setup(widget.dashboard)),
     );
@@ -834,11 +838,8 @@ class _XiaomiSignInScreenState extends State<XiaomiSignInScreen> {
               : _explicitFormat);
     final needsPin = effectiveFormat == KeyFormat.pinEncrypted;
 
-    return Scaffold(
-      appBar: AppBar(
-        backgroundColor: ink,
-        title: const Text('Sign in with Xiaomi'),
-      ),
+    return AppScaffold(
+      title: 'Sign in with Xiaomi',
       body: SafeArea(
         child: Center(
           child: ConstrainedBox(
@@ -853,18 +854,18 @@ class _XiaomiSignInScreenState extends State<XiaomiSignInScreen> {
                     style: TextStyle(fontWeight: FontWeight.w700, fontSize: 24),
                   ),
                   const SizedBox(height: 8),
-                  const Text(
+                  Text(
                     'Confirm sign-in on Xiaomi’s page in your browser (or scan the QR code from another phone). ScooterKey never asks for your Xiaomi password. After one-time setup, everything works offline over Bluetooth.',
-                    style: TextStyle(color: muted, height: 1.45),
+                    style: TextStyle(
+                      color: context.finish.secondary,
+                      height: 1.45,
+                    ),
                   ),
                   const SizedBox(height: 18),
                   if (_signingIn)
-                    Container(
+                    SurfacePanel(
                       padding: const EdgeInsets.all(18),
-                      decoration: BoxDecoration(
-                        color: panel,
-                        borderRadius: BorderRadius.circular(20),
-                      ),
+                      radius: 20,
                       child: Column(
                         children: [
                           if (_qrSession?.qrPng != null) ...[
@@ -908,22 +909,22 @@ class _XiaomiSignInScreenState extends State<XiaomiSignInScreen> {
                       ),
                     )
                   else
-                    FilledButton.icon(
+                    SurfaceAction(
                       onPressed: Tactile.button(_startBrowserSignIn),
-                      icon: const Icon(Icons.open_in_browser_rounded),
-                      label: const Text('Continue in browser'),
+                      icon: Icons.open_in_browser_rounded,
+                      label: 'Continue in browser',
                     ),
                   if (_statusNote != null) ...[
                     const SizedBox(height: 14),
-                    Container(
+                    SurfacePanel(
                       padding: const EdgeInsets.all(14),
-                      decoration: BoxDecoration(
-                        color: panel,
-                        borderRadius: BorderRadius.circular(16),
-                      ),
+                      radius: 16,
                       child: Text(
                         _statusNote!,
-                        style: const TextStyle(color: muted, height: 1.4),
+                        style: TextStyle(
+                          color: context.finish.secondary,
+                          height: 1.4,
+                        ),
                       ),
                     ),
                   ],
@@ -932,15 +933,15 @@ class _XiaomiSignInScreenState extends State<XiaomiSignInScreen> {
                     Container(
                       padding: const EdgeInsets.all(14),
                       decoration: BoxDecoration(
-                        color: const Color(0xff3a2821),
+                        color: context.finish.errorFill,
                         borderRadius: BorderRadius.circular(16),
                       ),
                       child: Semantics(
                         liveRegion: true,
                         child: Text(
                           _error!,
-                          style: const TextStyle(
-                            color: Color(0xffffc2a7),
+                          style: TextStyle(
+                            color: context.finish.danger,
                             height: 1.4,
                           ),
                         ),
@@ -963,29 +964,24 @@ class _XiaomiSignInScreenState extends State<XiaomiSignInScreen> {
                         child: InkWell(
                           borderRadius: BorderRadius.circular(18),
                           onTap: () => setState(() {
+                            Pulse.tick.play();
                             _selectedIndex = i;
                             _explicitFormat = _scooters[i].keyFormat;
                             _pinController.clear();
                           }),
-                          child: Container(
+                          child: SurfacePanel(
                             padding: const EdgeInsets.all(14),
-                            decoration: BoxDecoration(
-                              color: panel,
-                              borderRadius: BorderRadius.circular(18),
-                              border: Border.all(
-                                color: i == _selectedIndex
-                                    ? lime
-                                    : Colors.transparent,
-                                width: 1.6,
-                              ),
-                            ),
+                            radius: 18,
+                            selected: i == _selectedIndex,
                             child: Row(
                               children: [
                                 Icon(
                                   i == _selectedIndex
                                       ? Icons.radio_button_checked_rounded
                                       : Icons.radio_button_off_rounded,
-                                  color: i == _selectedIndex ? lime : muted,
+                                  color: i == _selectedIndex
+                                      ? context.finish.accent
+                                      : context.finish.secondary,
                                 ),
                                 const SizedBox(width: 12),
                                 Expanded(
@@ -1016,8 +1012,8 @@ class _XiaomiSignInScreenState extends State<XiaomiSignInScreen> {
                                           else
                                             'No passcode',
                                         ].join(' · '),
-                                        style: const TextStyle(
-                                          color: muted,
+                                        style: TextStyle(
+                                          color: context.finish.secondary,
                                           fontSize: 13,
                                         ),
                                       ),
@@ -1032,6 +1028,8 @@ class _XiaomiSignInScreenState extends State<XiaomiSignInScreen> {
                     if (selected != null && !selected.hasKeyMaterial) ...[
                       const SizedBox(height: 10),
                       TextField(
+                        onTap: Pulse.tap.play,
+                        onTapAlwaysCalled: true,
                         controller: _attachKeyController,
                         obscureText: true,
                         enableSuggestions: false,
@@ -1072,6 +1070,7 @@ class _XiaomiSignInScreenState extends State<XiaomiSignInScreen> {
                         ],
                         selected: {?_explicitFormat},
                         onSelectionChanged: (s) => setState(() {
+                          Pulse.tick.play();
                           _explicitFormat = s.isEmpty ? null : s.first;
                         }),
                       ),
@@ -1079,6 +1078,8 @@ class _XiaomiSignInScreenState extends State<XiaomiSignInScreen> {
                     if (needsPin) ...[
                       const SizedBox(height: 12),
                       TextField(
+                        onTap: Pulse.tap.play,
+                        onTapAlwaysCalled: true,
                         controller: _pinController,
                         keyboardType: TextInputType.number,
                         obscureText: true,
@@ -1095,35 +1096,43 @@ class _XiaomiSignInScreenState extends State<XiaomiSignInScreen> {
                         ),
                       ),
                     ] else if (effectiveFormat == KeyFormat.plain) ...[
-                      const Padding(
+                      Padding(
                         padding: EdgeInsets.only(top: 10),
                         child: Text(
                           'No scooter PIN required (unencrypted owner LTMK, encrypt_type 0).',
-                          style: TextStyle(color: lime, fontSize: 13),
+                          style: TextStyle(
+                            color: context.finish.accent,
+                            fontSize: 13,
+                          ),
                         ),
                       ),
                     ],
                     const SizedBox(height: 16),
-                    FilledButton.icon(
+                    SurfaceAction(
                       onPressed: Tactile.button(_connectSelected),
-                      icon: const Icon(Icons.bluetooth_searching_rounded),
-                      label: const Text('Verify & connect'),
+                      icon: Icons.bluetooth_searching_rounded,
+                      label: 'Verify & connect',
                     ),
                   ],
                   const SizedBox(height: 22),
-                  const Divider(color: Color(0xff303933)),
+                  Divider(color: context.finish.rule),
                   const SizedBox(height: 12),
                   const Text(
                     'Import owner key data',
                     style: TextStyle(fontWeight: FontWeight.w700, fontSize: 18),
                   ),
                   const SizedBox(height: 6),
-                  const Text(
+                  Text(
                     'Paste your owner askbluetoothkey JSON (with encrypt_type 0 or 1) or scooter.env export.',
-                    style: TextStyle(color: muted, height: 1.4),
+                    style: TextStyle(
+                      color: context.finish.secondary,
+                      height: 1.4,
+                    ),
                   ),
                   const SizedBox(height: 12),
                   TextField(
+                    onTap: Pulse.tap.play,
+                    onTapAlwaysCalled: true,
                     controller: _importController,
                     minLines: 2,
                     maxLines: 4,
@@ -1203,11 +1212,8 @@ class _SetupState extends State<Setup> {
   @override
   Widget build(BuildContext context) {
     final d = widget.dashboard;
-    return Scaffold(
-      appBar: AppBar(
-        backgroundColor: ink,
-        title: Text(d.paired ? 'Key settings' : 'Advanced setup'),
-      ),
+    return AppScaffold(
+      title: d.paired ? 'Key settings' : 'Advanced setup',
       body: SafeArea(
         child: Center(
           child: ConstrainedBox(
@@ -1218,10 +1224,10 @@ class _SetupState extends State<Setup> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   if (d.paired) ...[
-                    const Icon(
+                    Icon(
                       Icons.verified_user_outlined,
                       size: 44,
-                      color: lime,
+                      color: context.finish.accent,
                     ),
                     const SizedBox(height: 14),
                     Text(
@@ -1236,7 +1242,7 @@ class _SetupState extends State<Setup> {
                     Text(
                       'Saved on this phone · ${maskIdentifier(d.scooterMac ?? d.device!)}',
                       textAlign: TextAlign.center,
-                      style: const TextStyle(color: muted),
+                      style: TextStyle(color: context.finish.secondary),
                     ),
                     const Divider(height: 42),
                   ],
@@ -1248,12 +1254,16 @@ class _SetupState extends State<Setup> {
                     ),
                   ),
                   const SizedBox(height: 10),
-                  const Text(
+                  Text(
                     'Select whether a scooter passcode is enabled in Xiaomi Home (Security settings → Passcode), then enter your 64-character BLE key. Never enter your Xiaomi account password.',
-                    style: TextStyle(color: muted, height: 1.45),
+                    style: TextStyle(
+                      color: context.finish.secondary,
+                      height: 1.45,
+                    ),
                   ),
                   TextButton.icon(
                     onPressed: () async {
+                      Pulse.tap.play();
                       const guide =
                           'https://github.com/mehesbalazs/xiaomi-scooter-4-pro-2/blob/main/docs/getting-the-key.md';
                       try {
@@ -1296,6 +1306,7 @@ class _SetupState extends State<Setup> {
                     ],
                     selected: {format},
                     onSelectionChanged: (s) => setState(() {
+                      Pulse.tick.play();
                       format = s.first;
                       errorMessage = null;
                       if (format == KeyFormat.plain) pin.clear();
@@ -1303,6 +1314,8 @@ class _SetupState extends State<Setup> {
                   ),
                   const SizedBox(height: 12),
                   TextField(
+                    onTap: Pulse.tap.play,
+                    onTapAlwaysCalled: true,
                     controller: key,
                     obscureText: true,
                     enableSuggestions: false,
@@ -1320,6 +1333,8 @@ class _SetupState extends State<Setup> {
                   if (format == KeyFormat.pinEncrypted) ...[
                     const SizedBox(height: 12),
                     TextField(
+                      onTap: Pulse.tap.play,
+                      onTapAlwaysCalled: true,
                       controller: pin,
                       keyboardType: TextInputType.number,
                       obscureText: true,
@@ -1336,6 +1351,8 @@ class _SetupState extends State<Setup> {
                   ],
                   const SizedBox(height: 12),
                   TextField(
+                    onTap: Pulse.tap.play,
+                    onTapAlwaysCalled: true,
                     controller: mac,
                     enableSuggestions: false,
                     autocorrect: false,
@@ -1351,18 +1368,21 @@ class _SetupState extends State<Setup> {
                       padding: const EdgeInsets.only(top: 12),
                       child: Text(
                         errorMessage!,
-                        style: const TextStyle(color: Color(0xffffb69b)),
+                        style: TextStyle(color: context.finish.danger),
                       ),
                     ),
                   const SizedBox(height: 20),
-                  const Text(
+                  Text(
                     'Park beside your powered-on scooter and close Xiaomi Home. Only one Bluetooth connection works at a time. Verification reads status without changing the lock.',
-                    style: TextStyle(height: 1.45, color: muted),
+                    style: TextStyle(
+                      height: 1.45,
+                      color: context.finish.secondary,
+                    ),
                   ),
                   const SizedBox(height: 18),
-                  FilledButton.icon(
-                    icon: const Icon(Icons.bluetooth_searching),
-                    label: const Text('Verify & connect'),
+                  SurfaceAction(
+                    icon: Icons.bluetooth_searching,
+                    label: 'Verify & connect',
                     onPressed: Tactile.button(() {
                       final cleanKey = key.text.replaceAll(RegExp(r'\s'), '');
                       final rawMac = mac.text.trim();
@@ -1400,6 +1420,7 @@ class _SetupState extends State<Setup> {
                   if (d.paired)
                     TextButton(
                       onPressed: () async {
+                        Pulse.tap.play();
                         final ok = await showDialog<bool>(
                           context: context,
                           builder: (ctx) => AlertDialog(
@@ -1409,11 +1430,15 @@ class _SetupState extends State<Setup> {
                             ),
                             actions: [
                               TextButton(
-                                onPressed: () => Navigator.pop(ctx),
+                                onPressed: Tactile.button(
+                                  () => Navigator.pop(ctx),
+                                ),
                                 child: const Text('Cancel'),
                               ),
                               TextButton(
-                                onPressed: () => Navigator.pop(ctx, true),
+                                onPressed: Tactile.button(
+                                  () => Navigator.pop(ctx, true),
+                                ),
                                 child: const Text('Forget'),
                               ),
                             ],
@@ -1424,9 +1449,9 @@ class _SetupState extends State<Setup> {
                           if (context.mounted) Navigator.pop(context);
                         }
                       },
-                      child: const Text(
+                      child: Text(
                         'Forget scooter',
-                        style: TextStyle(color: Color(0xffffad94)),
+                        style: TextStyle(color: context.finish.danger),
                       ),
                     ),
                 ],

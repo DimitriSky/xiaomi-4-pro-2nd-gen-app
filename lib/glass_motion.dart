@@ -41,10 +41,12 @@ class GlassMotion extends StatefulWidget {
     super.key,
     this.position,
     this.fill = 0,
+    this.scanning = false,
     required this.builder,
   });
   final double? position;
   final double fill;
+  final bool scanning;
   final Widget Function(GlassPose) builder;
 
   @override
@@ -77,13 +79,14 @@ class _GlassMotionState extends State<GlassMotion>
     super.initState();
     _travel.value = _travel.target = widget.position ?? 0;
     _liquid.target = widget.fill;
-    if (widget.fill > 0) _wake();
+    if (widget.fill > 0 || widget.scanning) _wake();
   }
 
   @override
   void didUpdateWidget(GlassMotion oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.position != widget.position ||
+        oldWidget.scanning != widget.scanning ||
         oldWidget.fill != widget.fill) {
       _travel.target = widget.position ?? 0;
       if (_pointer != null) {
@@ -113,7 +116,8 @@ class _GlassMotionState extends State<GlassMotion>
     final strength = _lit ? 1.0 : 0.0;
     _power += (strength - _power) * (1 - math.exp(-dt * (_lit ? 28 : 17)));
     if (reduce || (strength - _power).abs() < .006) _power = strength;
-    final wave = widget.fill > 0 && _liquid.value < 1 && !reduce;
+    final wave =
+        (widget.scanning || (widget.fill > 0 && _liquid.value < 1)) && !reduce;
     if (wave) _phase += dt * 6.5;
     if (!wave &&
         !_press.moving &&

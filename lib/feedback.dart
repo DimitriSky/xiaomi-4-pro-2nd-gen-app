@@ -26,12 +26,23 @@ enum MagneticSound {
 
   /// Play these after verified motor readback, never on gesture release.
   lock('lock'),
-  unlock('unlock');
+  unlock('unlock'),
+  deepLock('deep_lock'),
+  deepUnlock('deep_unlock');
 
   const MagneticSound(this.wireName);
   final String wireName;
 
   void play() => Tactile.playSound(wireName);
+}
+
+enum MotorSound {
+  metal('Metal latch', MagneticSound.lock, MagneticSound.unlock),
+  deep('Deep clunk', MagneticSound.deepLock, MagneticSound.deepUnlock);
+
+  const MotorSound(this.label, this.lock, this.unlock);
+  final String label;
+  final MagneticSound lock, unlock;
 }
 
 enum Pulse {

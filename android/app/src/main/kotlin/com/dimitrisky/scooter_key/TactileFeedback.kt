@@ -92,7 +92,10 @@ internal class TactileFeedback(private val activity: Activity) : MethodChannel.M
     private val lockPcm by lazy { motorPcm("lock") }
     private val unlockPcm by lazy { motorPcm("unlock") }
 
-    // The two bundled cues are canonical PCM16 mono WAVs from tool/motor_sounds.py.
+    private val deepLockPcm by lazy { motorPcm("deep_lock") }
+    private val deepUnlockPcm by lazy { motorPcm("deep_unlock") }
+
+    // The bundled cues are canonical PCM16 mono WAVs from tool/motor_sounds.py.
     private fun motorPcm(name: String): ShortArray {
         val key = FlutterInjector.instance().flutterLoader()
             .getLookupKeyForAsset("assets/sounds/$name.wav")
@@ -144,6 +147,8 @@ internal class TactileFeedback(private val activity: Activity) : MethodChannel.M
                 "snap" -> snapPcm
                 "land" -> landPcm
                 "win" -> winPcm
+                "deep_lock" -> runCatching { deepLockPcm }.getOrNull() ?: return@execute
+                "deep_unlock" -> runCatching { deepUnlockPcm }.getOrNull() ?: return@execute
                 "lock" -> runCatching { lockPcm }.getOrNull() ?: return@execute
                 "unlock" -> runCatching { unlockPcm }.getOrNull() ?: return@execute
                 else -> stagePcm

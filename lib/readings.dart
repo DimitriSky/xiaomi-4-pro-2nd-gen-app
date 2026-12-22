@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
-import 'art.dart';
+import 'appearance.dart';
+import 'surfaces.dart';
 import 'charging.dart';
 
 class Reading extends StatelessWidget {
@@ -36,7 +37,7 @@ class BatteryDetails extends StatelessWidget {
   String reading(double? n, String unit) =>
       n == null ? '—' : '${n.toStringAsFixed(2)} $unit';
 
-  Widget metric(String label, String value) => Expanded(
+  Widget metric(BuildContext context, String label, String value) => Expanded(
     child: Column(
       children: [
         FittedBox(
@@ -51,25 +52,28 @@ class BatteryDetails extends StatelessWidget {
           ),
         ),
         const SizedBox(height: 3),
-        Text(label, style: const TextStyle(color: muted, fontSize: 13)),
+        Text(
+          label,
+          style: TextStyle(color: context.finish.secondary, fontSize: 13),
+        ),
       ],
     ),
   );
 
   @override
-  Widget build(BuildContext context) => Container(
+  Widget build(BuildContext context) => SurfacePanel(
     padding: const EdgeInsets.fromLTRB(14, 17, 14, 17),
-    decoration: BoxDecoration(
-      color: panel,
-      borderRadius: BorderRadius.circular(26),
-    ),
     child: Column(
       children: [
-        const Padding(
+        Padding(
           padding: EdgeInsets.only(left: 6, bottom: 17),
           child: Row(
             children: [
-              Icon(Icons.battery_full_rounded, color: lime, size: 20),
+              Icon(
+                Icons.battery_full_rounded,
+                color: context.finish.accent,
+                size: 20,
+              ),
               SizedBox(width: 8),
               Flexible(
                 child: Text(
@@ -82,21 +86,25 @@ class BatteryDetails extends StatelessWidget {
         ),
         Row(
           children: [
-            metric('Voltage', reading(stats.voltage, 'V')),
-            metric('Current', reading(stats.current, 'A')),
-            metric('Power', reading(stats.watts, 'W')),
+            metric(context, 'Voltage', reading(stats.voltage, 'V')),
+            metric(context, 'Current', reading(stats.current, 'A')),
+            metric(context, 'Power', reading(stats.watts, 'W')),
           ],
         ),
-        const Divider(
+        Divider(
           indent: 6,
           endIndent: 6,
           height: 26,
-          color: Color(0xff303933),
+          color: context.finish.rule,
         ),
         Row(
           children: [
-            metric('Health', stats.health == null ? '—' : '${stats.health}%'),
-            metric('Cycles', stats.cycles?.toString() ?? '—'),
+            metric(
+              context,
+              'Health',
+              stats.health == null ? '—' : '${stats.health}%',
+            ),
+            metric(context, 'Cycles', stats.cycles?.toString() ?? '—'),
           ],
         ),
       ],

@@ -3,14 +3,22 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:permission_handler/permission_handler.dart';
 
-import 'art.dart';
+import 'appearance.dart';
+import 'feedback.dart';
 import 'glass.dart';
+import 'glass_motion.dart';
 import 'readings.dart';
 import 'scooter.dart';
+import 'surfaces.dart';
 
 class DashboardSettings extends StatefulWidget {
   final Dashboard dashboard;
-  const DashboardSettings(this.dashboard, {super.key});
+  final VoidCallback onKeySettings;
+  const DashboardSettings(
+    this.dashboard, {
+    super.key,
+    required this.onKeySettings,
+  });
 
   @override
   State<DashboardSettings> createState() => _DashboardSettingsState();
@@ -19,45 +27,25 @@ class DashboardSettings extends StatefulWidget {
 class _DashboardSettingsState extends State<DashboardSettings> {
   late final initial = widget.dashboard.preferences;
   late double divider = initial.divider;
-  late final field = TextEditingController(
-    text: initial.divider.toString().replaceFirst(RegExp(r'\.0$'), ''),
-  );
-  @override
-  void dispose() {
-    field.dispose();
-    super.dispose();
-  }
-
+  late Finish finish = initial.finish;
+  late MotorSound sound = initial.motorSound;
   late bool glass = initial.glass,
       alerts = initial.alerts,
       lockLight = initial.lockLight,
       unlockLight = initial.unlockLight,
       showBattery = initial.showBattery;
-  String? error;
   int revision = 0;
 
-  void editDivider(String text) {
-    final value = double.tryParse(text.trim().replaceAll(',', '.'));
-    if (value == null ||
-        !value.isFinite ||
-        value <= 0 ||
-        !(1000 / value).isFinite) {
-      setState(() => error = 'Enter a number greater than zero.');
-      return;
-    }
-    change(() {
-      divider = value;
-      error = null;
-    });
-  }
-
   Future<void> change(VoidCallback edit) async {
+    Pulse.tick.play();
     setState(edit);
     final current = ++revision;
     final messenger = ScaffoldMessenger.of(context);
     try {
       await widget.dashboard.savePreferences(
         Preferences(
+          finish: finish,
+          motorSound: sound,
           divider: divider,
           glass: glass,
           alerts: alerts,
@@ -79,12 +67,25 @@ class _DashboardSettingsState extends State<DashboardSettings> {
     }
   }
 
+  Widget group(List<Widget> children) {
+    final content = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: children,
+    );
+    return context.finish.glass
+        ? SurfacePanel(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+            child: content,
+          )
+        : content;
+  }
+
   Widget section(String text) => Padding(
-    padding: const EdgeInsets.only(top: 20, bottom: 4),
+    padding: const EdgeInsets.fromLTRB(4, 20, 4, 10),
     child: Text(
       text,
-      style: const TextStyle(
-        color: lime,
+      style: TextStyle(
+        color: context.finish.accent,
         fontSize: 16,
         fontWeight: FontWeight.w700,
       ),
@@ -98,104 +99,448 @@ class _DashboardSettingsState extends State<DashboardSettings> {
     String? hint,
     Color? color,
     bool enabled = true,
-  }) => SwitchListTile.adaptive(
-    contentPadding: EdgeInsets.zero,
-    title: Text(title),
-    subtitle: hint == null ? null : Text(hint),
-    value: value,
-    activeTrackColor: color,
-    onChanged: enabled ? (v) => change(() => update(v)) : null,
-  );
+  }) {
+    void select(bool next) => change(() => update(next));
+    final f = context.finish;
+    if (!f.glass) {
+      return SwitchListTile.adaptive(
+        contentPadding: EdgeInsets.zero,
+        title: Text(title),
+        subtitle: hint == null ? null : Text(hint),
+        value: value,
+        activeTrackColor: color,
+        onChanged: enabled ? select : null,
+      );
+    }
+    return MergeSemantics(
+      child: Semantics(
+        toggled: value,
+        enabled: enabled,
+        child: ListTile(
+          enabled: enabled,
+          contentPadding: EdgeInsets.zero,
+          title: Text(title),
+          subtitle: hint == null
+              ? null
+              : Text(hint, style: TextStyle(color: f.secondary)),
+          onTap: enabled ? () => select(!value) : null,
+          trailing: Opacity(
+            opacity: enabled ? 1 : .38,
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              excludeFromSemantics: true,
+              onHorizontalDragEnd: enabled
+                  ? (details) {
+                      final dx = details.primaryVelocity ?? 0;
+                      final next = dx == 0 ? !value : dx > 0;
+                      if (next != value) select(next);
+                    }
+                  : null,
+              child: SizedBox(
+                height: 48,
+                width: 56,
+                child: Center(
+                  child: _SwitchTrack(
+                    value: value,
+                    tint: color ?? (f.day ? const Color(0xff75ad31) : f.accent),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
     final d = widget.dashboard;
-    return Scaffold(
-      appBar: AppBar(title: const Text('Settings'), backgroundColor: ink),
+    return AppScaffold(
+      title: 'Settings',
       body: SafeArea(
         bottom: false,
         child: Center(
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 520),
             child: ListView(
-              keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
               padding: EdgeInsets.fromLTRB(
-                22,
-                22,
-                22,
+                20,
+                10,
+                20,
                 MediaQuery.paddingOf(context).bottom + 24,
               ),
               children: [
-                TextField(
-                  controller: field,
-                  keyboardType: const TextInputType.numberWithOptions(
-                    decimal: true,
-                  ),
-                  onChanged: editDivider,
-                  decoration: InputDecoration(
-                    labelText: 'Range divider',
-                    prefixText: '÷ ',
-                    errorText: error,
-                    helperText: 'Default 2 halves the scooter estimate. Use 1 for the original range.',
-                    helperMaxLines: 3,
-                    errorMaxLines: 3,
+                ListenableBuilder(
+                  listenable: d,
+                  builder: (_, _) => _RangeStepper(
+                    divider: divider,
+                    raw: d.data?.range,
+                    onChanged: (v) => change(() => divider = v),
                   ),
                 ),
                 section('Appearance'),
-                toggle('Glass controls', glass, (v) => glass = v),
-                toggle(
-                  'Blue light on Lock',
-                  lockLight,
-                  (v) => lockLight = v,
-                  color: lockBlue,
-                  enabled: glass,
+                _ThemeSelector(
+                  value: finish,
+                  onChanged: (v) => change(() => finish = v),
                 ),
-                toggle(
-                  'Green light on Unlock',
-                  unlockLight,
-                  (v) => unlockLight = v,
-                  color: unlockGreen,
-                  enabled: glass,
-                ),
-                toggle(
-                  'Show battery details on dashboard',
-                  showBattery,
-                  (v) => showBattery = v,
-                ),
+                const SizedBox(height: 12),
+                group([
+                  toggle('Glass controls', glass, (v) => glass = v),
+                  toggle(
+                    'Blue light on Lock',
+                    lockLight,
+                    (v) => lockLight = v,
+                    color: lockBlue,
+                    enabled: glass,
+                  ),
+                  toggle(
+                    'Green light on Unlock',
+                    unlockLight,
+                    (v) => unlockLight = v,
+                    color: unlockGreen,
+                    enabled: glass,
+                  ),
+                  Divider(height: 1, color: context.finish.rule),
+                  toggle(
+                    'Show battery details on dashboard',
+                    showBattery,
+                    (v) => showBattery = v,
+                  ),
+                ]),
                 const SizedBox(height: 14),
                 ListenableBuilder(
                   listenable: d,
                   builder: (_, _) => BatteryDetails(d.stats),
                 ),
+                section('Motor sounds'),
+                group([
+                  for (final option in MotorSound.values)
+                    ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      leading: Icon(
+                        option == sound
+                            ? Icons.radio_button_checked_rounded
+                            : Icons.radio_button_off_rounded,
+                        color: option == sound
+                            ? context.finish.accent
+                            : context.finish.secondary,
+                      ),
+                      title: Text(option.label),
+                      selected: option == sound,
+                      onTap: () => change(() => sound = option),
+                    ),
+                  Divider(height: 1, color: context.finish.rule),
+                  Row(
+                    children: [
+                      for (final lock in [true, false])
+                        Expanded(
+                          child: TextButton.icon(
+                            onPressed: () {
+                              Pulse.tap.play();
+                              (lock ? sound.lock : sound.unlock).play();
+                            },
+                            icon: const Icon(
+                              Icons.play_arrow_rounded,
+                              size: 18,
+                            ),
+                            label: Text(
+                              lock ? 'Play lock' : 'Play unlock',
+                              textAlign: TextAlign.center,
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ]),
                 section('Notifications'),
-                toggle(
-                  '90% charge alert',
-                  alerts,
-                  (v) => alerts = v,
-                  hint: Platform.isAndroid
-                      ? 'Open ScooterKey while charging. Allow notifications and stay in Bluetooth range for screen-off alerts.'
-                      : 'Keep ScooterKey open and stay in Bluetooth range while charging.',
-                ),
-                if (Platform.isAndroid && alerts)
-                  TextButton(
-                    onPressed: openAppSettings,
-                    child: const Text('Notification permissions'),
+                group([
+                  toggle(
+                    '90% charge alert',
+                    alerts,
+                    (v) => alerts = v,
+                    hint: Platform.isAndroid
+                        ? 'Open ScooterKey while charging. Allow notifications and stay in Bluetooth range for screen-off alerts.'
+                        : 'Keep ScooterKey open and stay in Bluetooth range while charging.',
                   ),
+                  if (Platform.isAndroid && alerts)
+                    TextButton(
+                      onPressed: Tactile.button(openAppSettings),
+                      child: const Text('Notification permissions'),
+                    ),
+                ]),
                 if (!d.demo) ...[
-                  const Divider(height: 36),
-                  ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    leading: const Icon(Icons.key_rounded),
-                    title: const Text('Key settings'),
-                    trailing: const Icon(Icons.chevron_right_rounded),
-                    onTap: () => Navigator.pop(context, true),
-                  ),
+                  const SizedBox(height: 16),
+                  group([
+                    ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      leading: const Icon(Icons.key_rounded),
+                      title: const Text('Key settings'),
+                      trailing: const Icon(Icons.chevron_right_rounded),
+                      onTap: Tactile.button(widget.onKeySettings),
+                    ),
+                  ]),
                 ],
               ],
             ),
           ),
         ),
       ),
+    );
+  }
+}
+
+class _RangeStepper extends StatelessWidget {
+  const _RangeStepper({
+    required this.divider,
+    required this.raw,
+    required this.onChanged,
+  });
+  final double divider;
+  final double? raw;
+  final ValueChanged<double> onChanged;
+  @override
+  Widget build(BuildContext context) {
+    final f = context.finish;
+    final label = divider.toString();
+    // Snap a legacy custom value onto the nearest tenth in the chosen direction.
+    final scaled = divider * 10;
+    final lower = scaled.isFinite ? (scaled.ceilToDouble() - 1) / 10 : divider;
+    final higher = scaled.isFinite
+        ? (scaled.floorToDouble() + 1) / 10
+        : divider;
+    return SurfacePanel(
+      padding: const EdgeInsets.fromLTRB(16, 6, 16, 16),
+      child: Column(
+        children: [
+          Row(
+            children: [
+              const Expanded(
+                child: Text(
+                  'Range divider',
+                  style: TextStyle(fontWeight: FontWeight.w600, fontSize: 17),
+                ),
+              ),
+              TextButton(
+                onPressed: divider == 2 ? null : () => onChanged(2),
+                child: const Text('Reset'),
+              ),
+            ],
+          ),
+          Row(
+            children: [
+              SurfaceIcon(
+                tooltip: 'Decrease divider',
+                icon: const Icon(Icons.remove_rounded),
+                tonal: true,
+                onPressed: lower <= 0 || lower >= divider
+                    ? null
+                    : () => onChanged(lower),
+              ),
+              Expanded(
+                child: Column(
+                  children: [
+                    FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(
+                        '÷ $label',
+                        style: TextStyle(
+                          color: f.text,
+                          fontSize: 28,
+                          fontWeight: FontWeight.w700,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                    ),
+                    FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: DefaultTextStyle(
+                        style: TextStyle(
+                          fontFamily: 'Roboto',
+                          color: f.secondary,
+                          fontSize: 14,
+                        ),
+                        child: raw == null
+                            ? const Text('Default 2.0')
+                            : Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Text(raw!.toStringAsFixed(1)),
+                                  Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 6,
+                                    ),
+                                    child: Icon(
+                                      Icons.arrow_forward_rounded,
+                                      size: 15,
+                                      color: f.secondary,
+                                    ),
+                                  ),
+                                  Text(
+                                    '${(raw! / divider).toStringAsFixed(1)} km',
+                                  ),
+                                ],
+                              ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              SurfaceIcon(
+                tooltip: 'Increase divider',
+                icon: const Icon(Icons.add_rounded),
+                tonal: true,
+                onPressed: higher <= divider ? null : () => onChanged(higher),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ThemeSelector extends StatelessWidget {
+  const _ThemeSelector({required this.value, required this.onChanged});
+  final Finish value;
+  final ValueChanged<Finish> onChanged;
+  @override
+  Widget build(BuildContext context) {
+    final f = context.finish;
+    return LayoutBuilder(
+      builder: (_, box) {
+        final w = (box.maxWidth - 10) / Finish.values.length;
+        return GlassMotion(
+          position: value.index.toDouble(),
+          builder: (pose) {
+            final x = 5 + w * pose.position;
+            return CustomPaint(
+              painter: GlassBed(pose: pose, day: f.day, ribbed: true),
+              child: SizedBox(
+                height: 74,
+                child: Stack(
+                  children: [
+                    Positioned(
+                      top: 5,
+                      bottom: 5,
+                      left: x,
+                      width: w,
+                      child: CustomPaint(
+                        painter: GlassLens(
+                          pose: pose,
+                          origin: Offset(x, 5),
+                          day: f.day,
+                          fluted: false,
+                        ),
+                      ),
+                    ),
+                    Positioned.fill(
+                      left: 5,
+                      right: 5,
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          for (final option in Finish.values)
+                            Expanded(
+                              child: Semantics(
+                                selected: option == value,
+                                child: TextButton(
+                                  style: TextButton.styleFrom(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 5,
+                                    ),
+                                    foregroundColor: option == value
+                                        ? f.text
+                                        : f.secondary,
+                                  ),
+                                  onPressed: () => onChanged(option),
+                                  child: Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Icon(option.icon, size: 20),
+                                      const SizedBox(height: 3),
+                                      FittedBox(
+                                        fit: BoxFit.scaleDown,
+                                        child: Text(
+                                          option.label,
+                                          style: const TextStyle(
+                                            fontSize: 13,
+                                            fontWeight: FontWeight.w700,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+}
+
+class _SwitchTrack extends StatelessWidget {
+  const _SwitchTrack({required this.value, required this.tint});
+  final bool value;
+  final Color tint;
+  @override
+  Widget build(BuildContext context) {
+    final day = context.finish.day;
+    return GlassMotion(
+      position: value ? 1 : 0,
+      builder: (pose) {
+        final x = 3 + 24 * pose.position;
+        final level = pose.position.clamp(0.0, 1.0);
+        return CustomPaint(
+          painter: GlassBed(pose: pose, day: day),
+          child: SizedBox(
+            width: 56,
+            height: 32,
+            child: Stack(
+              children: [
+                Positioned.fill(
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(16),
+                      gradient: LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: [
+                          tint.withValues(alpha: .41 * level),
+                          tint.withValues(alpha: .95 * level),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+                Positioned(
+                  left: x,
+                  top: 3,
+                  width: 26,
+                  height: 26,
+                  child: CustomPaint(
+                    painter: GlassLens(
+                      day: day,
+                      pose: pose,
+                      fluted: false,
+                      origin: Offset(x, 3),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
     );
   }
 }
