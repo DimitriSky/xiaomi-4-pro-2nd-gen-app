@@ -7,6 +7,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:scooter_key/main.dart';
+import 'package:scooter_key/art.dart';
 import 'package:scooter_key/glass.dart';
 import 'package:scooter_key/protocol.dart';
 import 'package:scooter_key/scooter.dart';
@@ -83,35 +84,37 @@ void main() {
     addTearDown(tester.view.resetPhysicalSize);
     final key = GlobalKey();
     int taps = 0;
-    Future<void> show(double fill, bool locked) => tester.pumpWidget(
-      MaterialApp(
-        home: Material(
-          color: const Color(0xff101412),
-          child: RepaintBoundary(
-            key: key,
-            child: Center(
-              child: SizedBox(
-                width: 346,
-                child: GlassConfirmation(
-                  verified: locked,
-                  busy: fill > 0,
-                  child: GlassButton(
-                    onPressed: fill > 0
-                        ? null
-                        : () {
-                            taps++;
-                          },
-                    label: fill > 0 ? 'Please wait…' : 'Lock motor',
-                    icon: Icons.lock_outline_rounded,
-                    progress: fill,
+    Future<void> show(double fill, bool locked, {bool succeeded = true}) =>
+        tester.pumpWidget(
+          MaterialApp(
+            home: Material(
+              color: const Color(0xff101412),
+              child: RepaintBoundary(
+                key: key,
+                child: Center(
+                  child: SizedBox(
+                    width: 346,
+                    child: GlassConfirmation(
+                      verified: locked,
+                      succeeded: succeeded,
+                      busy: fill > 0,
+                      child: GlassButton(
+                        onPressed: fill > 0
+                            ? null
+                            : () {
+                                taps++;
+                              },
+                        label: fill > 0 ? 'Please wait…' : 'Lock motor',
+                        icon: Icons.lock_outline_rounded,
+                        progress: fill,
+                      ),
+                    ),
                   ),
                 ),
               ),
             ),
           ),
-        ),
-      ),
-    );
+        );
     Future<void> snapshot(String name) async {
       if (preview == null) return;
       await tester.runAsync(() async {
@@ -142,10 +145,69 @@ void main() {
     expect(taps, 1);
     await show(0, true);
     await tester.pump(const Duration(milliseconds: 110));
+    await tester.pump(const Duration(milliseconds: 50));
+    await tester.pump(const Duration(milliseconds: 50));
+    double fill() => tester
+        .widgetList<CustomPaint>(find.byType(CustomPaint))
+        .map((paint) => paint.painter)
+        .whereType<GlassLens>()
+        .first
+        .fill;
+    expect(fill(), 1);
     await snapshot('success');
     await tester.pumpAndSettle();
     expect(tester.binding.hasScheduledFrame, isFalse);
+    await show(.68, false);
+    for (var i = 0; i < 6; i++) {
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    final reached = fill();
+    expect(reached, greaterThan(.5));
+    await show(0, false, succeeded: false);
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(fill(), inExclusiveRange(0, reached));
+    await tester.pumpAndSettle();
+    expect(fill(), 0);
   });
+
+  testWidgets(
+    'dashboard scrolls behind the system bar while controls stay inset',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(360, 630);
+      tester.view.viewPadding = const FakeViewPadding(top: 32, bottom: 24);
+      tester.view.padding = tester.view.viewPadding;
+      addTearDown(tester.view.reset);
+      final d = Dashboard(vault: MemoryVault());
+      await tester.pumpWidget(ScooterApp(d));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('Try demo mode'));
+      await tester.tap(find.text('Try demo mode'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 160));
+      final gauge = tester
+          .widgetList<CustomPaint>(find.byType(CustomPaint))
+          .map((paint) => paint.painter)
+          .whereType<ScooterArt>()
+          .single;
+      expect(gauge.reveal, inExclusiveRange(0, 1));
+      await tester.pumpAndSettle();
+      expect(
+        tester.getBottomLeft(find.byType(SingleChildScrollView).first).dy,
+        630,
+      );
+      final lock = tester.getRect(find.byType(UnlockSlider));
+      expect(lock.bottom, 630 - 24 - 12);
+      expect(tester.getTopLeft(find.text('ScooterKey')).dy, greaterThan(32));
+      await tester.drag(
+        find.byType(SingleChildScrollView).first,
+        const Offset(0, -240),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.getRect(find.byType(UnlockSlider)), lock);
+      expect(tester.getBottomLeft(find.text('Cycles')).dy, lessThan(lock.top));
+    },
+  );
 
   for (final size in [
     const Size(390, 820),
@@ -190,7 +252,43 @@ void main() {
       await tap('Try demo mode');
       expect(find.text('Locked'), findsOneWidget);
       expect(find.text('Slide to unlock'), findsOneWidget);
+      expect(find.text('4 Pro (2nd Gen)'), findsNothing);
+      expect(find.text('DEMO   /   SIMULATED'), findsNothing);
+      expect(find.text('Not charging'), findsNothing);
+      expect(find.textContaining(' ·  19.1 km'), findsNothing);
+      final art = tester
+          .widgetList<CustomPaint>(find.byType(CustomPaint))
+          .map((x) => x.painter)
+          .whereType<ScooterArt>()
+          .single;
+      expect(art.charging, isTrue);
+      expect(art.battery, 84);
+      expect(art.total, 624.1);
+      expect(art.reveal, 1);
       await capture('dashboard');
+      if (size.width == 390) {
+        await tester.tap(find.byTooltip('Settings'));
+        await tester.pumpAndSettle();
+        await capture('settings');
+        await tester.pageBack();
+        await tester.pumpAndSettle();
+      }
+      final title = find.text('ScooterKey');
+      final top = tester.getRect(title);
+      final bottom = tester.getRect(find.byType(UnlockSlider));
+      expect(bottom.height, glassHeight);
+      expect(bottom.bottom, size.height - 12);
+      if (size.height < 600) {
+        final body = find.byType(SingleChildScrollView).first;
+        final scroll = tester.state<ScrollableState>(
+          find.descendant(of: body, matching: find.byType(Scrollable)).first,
+        );
+        expect(scroll.position.maxScrollExtent, greaterThan(0));
+        scroll.position.jumpTo(scroll.position.maxScrollExtent);
+        await tester.pumpAndSettle();
+        expect(tester.getRect(title), top);
+        expect(tester.getRect(find.byType(UnlockSlider)), bottom);
+      }
 
       // Slide to unlock motor.
       final slider = find.byType(UnlockSlider);
@@ -209,6 +307,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('Unlocked'), findsOneWidget);
+      expect(tester.getRect(find.byType(GlassButton)), bottom);
       await capture('unlocked');
       // Lock motor remains a regular button.
       await tap('Lock motor');

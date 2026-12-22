@@ -7,7 +7,19 @@ import 'package:scooter_key/protocol.dart';
 import 'package:scooter_key/scooter.dart';
 import 'package:scooter_key/unlock_slider.dart';
 
-import 'session_test.dart' show FakeRadio, MemoryVault, fixtureOwner;
+import 'session_test.dart'
+    show FakeRadio, MemoryVault, Peripheral, fixtureOwner;
+
+class ReconnectRadio extends FakeRadio {
+  final next = Peripheral()..battery = 75;
+
+  @override
+  Future<Peripheral> connect(String id) async {
+    if (scans == 1) return peripheral;
+    expect(peripheral.closed, isTrue);
+    return next;
+  }
+}
 
 class TestNotifications extends ChargeNotifications {
   bool running = false;
@@ -108,7 +120,7 @@ void main() {
       expect(radio.peripheral.readTransfers, reads);
       expect(radio.peripheral.writes, 0);
       d.resume();
-      final read = d.refresh(silent: true);
+      final read = d.checkOnResume();
       await tester.pump(const Duration(seconds: 2));
       await read;
       expect(radio.scans, 1);
@@ -120,43 +132,39 @@ void main() {
   );
 
   testWidgets(
-    'quick return, immediate Refresh and another switch during Refresh reuse the connection',
+    'quick return reuses the link, Reconnect explicitly replaces it once without writing',
     (tester) async {
       final vault = MemoryVault()
         ..saved = Profile('local-test-1234', fixtureOwner);
-      final radio = FakeRadio();
+      final radio = ReconnectRadio();
       final d = Dashboard(vault: vault, radio: radio);
       await tester.pumpWidget(ScooterApp(d));
       await tester.pumpAndSettle();
       expect(d.data?.locked, isFalse);
-      await tester.ensureVisible(find.byTooltip('Refresh status'));
+      await tester.ensureVisible(find.byTooltip('Reconnect'));
       final state = tester.binding.handleAppLifecycleStateChanged;
       state(AppLifecycleState.paused);
       await tester.pump(const Duration(seconds: 4));
       radio.peripheral.locked = true;
       state(AppLifecycleState.resumed);
       expect(d.busy, isFalse);
-      await tester.tap(find.byTooltip('Refresh status'));
       await tester.pumpAndSettle();
       expect(d.data?.locked, isTrue);
       expect(radio.scans, 1);
-      radio.peripheral
-        ..battery = 75
-        ..dropFirstReadReply = true;
-      final pending = d.refresh();
-      await tester.pump();
-      expect(d.refreshing, isTrue);
-      state(AppLifecycleState.paused);
-      await tester.pump(const Duration(seconds: 1));
-      state(AppLifecycleState.resumed);
-      await pending;
-      await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip('Refresh status'));
-      await tester.pumpAndSettle();
-      expect(d.data?.battery, 75);
-      expect(radio.scans, 1);
       expect(radio.peripheral.closed, isFalse);
-      expect(radio.peripheral.writes, 0);
+      await tester.tap(find.byTooltip('Reconnect'));
+      await tester.pump();
+      expect(d.busy, isTrue);
+      expect(find.text('Unlocking…'), findsNothing);
+      await d.reconnect();
+      await tester.pumpAndSettle();
+      expect(d.error, isNull);
+      expect(d.data?.battery, 75);
+      expect(d.data?.locked, isFalse);
+      expect(radio.scans, 2);
+      expect(radio.peripheral.closed, isTrue);
+      expect(radio.next.closed, isFalse);
+      expect(radio.peripheral.writes + radio.next.writes, 0);
       await d.release();
     },
   );
@@ -260,8 +268,15 @@ void main() {
     await tester.enterText(find.byType(TextField), '2,5');
     await tester.tap(find.text('Glass controls'));
     await tester.tap(find.text('90% charge alert'));
+    final details = find.text('Show battery details on dashboard');
+    await tester.ensureVisible(details);
+    await tester.pumpAndSettle();
+    await tester.tap(details);
+    await tester.pumpAndSettle();
+    expect(find.text('Voltage'), findsOneWidget);
     await tester.tap(find.text('Save settings'));
     await tester.pumpAndSettle();
+    expect(find.text('Voltage'), findsNothing);
     expect(d.range, closeTo(15.28, .001));
     expect(d.data?.total, 624.1);
     expect(
@@ -283,5 +298,13 @@ void main() {
     expect(restored.preferences.divider, 2.5);
     expect(restored.preferences.glass, isFalse);
     expect(restored.preferences.alerts, isFalse);
+    expect(restored.preferences.showBattery, isFalse);
+    await tester.tap(find.byTooltip('Settings'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Cycles'));
+    await tester.pumpAndSettle();
+    for (final metric in ['Voltage', 'Current', 'Power', 'Health', 'Cycles']) {
+      expect(find.text(metric), findsOneWidget);
+    }
   });
 }

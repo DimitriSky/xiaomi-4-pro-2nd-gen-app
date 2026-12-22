@@ -101,13 +101,19 @@ class _GlassMotionState extends State<GlassMotion>
     _last = elapsed;
     _press.step(dt, reduce);
     _travel.step(dt, reduce);
-    _liquid.step(dt, reduce);
+    if (_liquid.target == 1) {
+      // Reach a genuinely full frame before the success cross-fade.
+      _liquid.speed = 0;
+      _liquid.value = reduce ? 1 : math.min(1.0, _liquid.value + 5.5 * dt);
+    } else {
+      _liquid.step(dt, reduce);
+    }
     _lamp = Offset.lerp(_lamp, _target, reduce ? 1 : 1 - math.exp(-54 * dt))!;
     if ((_lamp - _target).distance < .2) _lamp = _target;
     final strength = _lit ? 1.0 : 0.0;
     _power += (strength - _power) * (1 - math.exp(-dt * (_lit ? 28 : 17)));
     if (reduce || (strength - _power).abs() < .006) _power = strength;
-    final wave = widget.fill > 0 && !reduce;
+    final wave = widget.fill > 0 && _liquid.value < 1 && !reduce;
     if (wave) _phase += dt * 6.5;
     if (!wave &&
         !_press.moving &&

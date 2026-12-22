@@ -100,8 +100,13 @@ class Vault {
 
 class Preferences {
   final double divider;
-  final bool glass, alerts;
-  const Preferences({this.divider = 2, this.glass = true, this.alerts = true});
+  final bool glass, alerts, showBattery;
+  const Preferences({
+    this.divider = 2,
+    this.glass = true,
+    this.alerts = true,
+    this.showBattery = true,
+  });
 
   factory Preferences.decode(String raw) {
     final map = jsonDecode(raw) as Map;
@@ -110,11 +115,16 @@ class Preferences {
       divider: divisor != null && divisor.isFinite && divisor > 0 ? divisor : 2,
       glass: map['glass'] != false,
       alerts: map['alerts'] != false,
+      showBattery: map['showBattery'] != false,
     );
   }
 
-  String encode() =>
-      jsonEncode({'divider': divider, 'glass': glass, 'alerts': alerts});
+  String encode() => jsonEncode({
+    'divider': divider,
+    'glass': glass,
+    'alerts': alerts,
+    'showBattery': showBattery,
+  });
 }
 
 typedef Snapshot = ({bool locked, int? battery, double? range, double? total});
@@ -145,7 +155,7 @@ Future<bool> applyLock(
   final riding = await session.read(Field.riding);
   if (riding == null || riding.length != 1 || riding.first != 0) {
     throw const Trouble(
-      'Unable to confirm idle. Park the scooter and refresh before trying again.',
+      'Unable to confirm idle. Park the scooter and reconnect before trying again.',
     );
   }
   if (!foreground()) {
@@ -320,7 +330,7 @@ class Dashboard extends ChangeNotifier {
       if (session != _warm) return;
       await release();
       if (busy) return;
-      error = 'Live readings paused. Refresh to reconnect.';
+      error = 'Live readings paused. Tap Reconnect.';
     }
     notifyListeners();
   }
@@ -387,40 +397,24 @@ class Dashboard extends ChangeNotifier {
     foreground = true;
   }
 
-  bool refreshing = false;
-
-  // A quick return checks the existing session without blocking the main
-  // control. A manual refresh also fetches the rest of the dashboard. Both
-  // yield between fields to a motor action, just like a scheduled poll.
-  Future<void> refresh({bool silent = false}) async {
-    if (busy || !foreground || (refreshing && !silent)) return;
-    if (_warm == null) return run();
+  // Returning to the app checks the current session. Only a failed check
+  // or an expired background timer should cause another scan.
+  Future<void> checkOnResume() async {
+    if (busy || !foreground || !paired) return;
     final generation = _generation;
     bool current() => foreground && generation == _generation && !busy;
-    if (!silent) {
-      refreshing = true;
-      notifyListeners();
-    }
-    try {
+    if (_warm != null) {
       await _polling;
       if (!current()) return;
-      if (_warm != null) {
-        _pollTimer?.cancel();
-        await _startPoll(telemetry: false);
-      }
-      if (!current()) return;
-      if (_warm == null) {
-        await run();
-      } else if (!silent) {
-        await _startPoll(telemetry: true);
-      }
-    } finally {
-      if (!silent) {
-        refreshing = false;
-        notifyListeners();
-      }
+      _pollTimer?.cancel();
+      await _startPoll(telemetry: false);
     }
+    if (current() && _warm == null) await run();
   }
+
+  Future<void> reconnect() => run(forceReconnect: true);
+  bool readingStatus = false;
+  bool verified = false;
 
   void preview() {
     if (busy || paired) return;
@@ -467,6 +461,7 @@ class Dashboard extends ChangeNotifier {
     String? setupMac,
     String? setupName,
     bool? desired,
+    bool forceReconnect = false,
   }) async {
     if (busy || !foreground || loading) return;
     if (demo) {
@@ -478,6 +473,8 @@ class Dashboard extends ChangeNotifier {
       return;
     }
     if (setup == null && !paired) return;
+    readingStatus = desired == null;
+    verified = false;
     final generation = _generation;
     bool active() => foreground && _generation == generation;
     Link? link;
@@ -524,7 +521,7 @@ class Dashboard extends ChangeNotifier {
           radio.targetMac = null;
         }
         if (!active()) {
-          throw const Trouble('Scan interrupted. Tap refresh to reconnect.');
+          throw const Trouble('Scan interrupted. Tap Reconnect.');
         }
         _stage('Connecting…');
         link = await radio.connect(foundId);
@@ -537,7 +534,8 @@ class Dashboard extends ChangeNotifier {
       }
 
       final cached = _warm;
-      final canReuse = setup == null && cached != null && device != null;
+      final canReuse =
+          !forceReconnect && setup == null && cached != null && device != null;
       late Session session;
       late String id;
       String? resolvedMac;
@@ -636,13 +634,14 @@ class Dashboard extends ChangeNotifier {
         }
       }
       if (!active() && !sent) return;
+      verified = true;
       bleTiming('verified ${elapsed.elapsedMilliseconds}ms');
       updated = DateTime.now();
       await _widget(data!.locked);
       if (desired != null) unawaited(HapticFeedback.mediumImpact());
     } catch (e) {
       error = sent
-          ? 'Motor state unconfirmed. Check the scooter and refresh before riding.'
+          ? 'Motor state unconfirmed. Check the scooter and reconnect before riding.'
           : switch (e) {
               Trouble t => t.message,
               TimeoutException _ =>
@@ -663,6 +662,7 @@ class Dashboard extends ChangeNotifier {
       try {
         await link?.close();
       } finally {
+        readingStatus = false;
         _stage(null);
         if (fetchStats && active()) {
           await _startPoll(telemetry: true);

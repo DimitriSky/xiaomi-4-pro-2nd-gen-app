@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'glass_motion.dart';
 
 /// Dark, ribbed glass from the Magnetic Theme and Confirm controls.
+const glassHeight = 96.0;
 const glassInk = Color(0xfff8f5f1);
 
 ui.FragmentProgram? _refraction;
@@ -435,7 +436,8 @@ class GlassButton extends StatelessWidget {
       return CustomPaint(
         painter: GlassBed(pose: pose),
         child: SizedBox(
-          height: 96,
+          height: glassHeight,
+          width: double.infinity,
           child: Padding(
             padding: const EdgeInsets.all(8),
             child: Transform.translate(
@@ -464,17 +466,19 @@ class GlassButton extends StatelessWidget {
   );
 }
 
-/// The green sweep belongs to verified state changes only. The next control
-/// is already interactive during the sweep.
+/// Keep the same liquid spring mounted through verification. Only a failed
+/// command drains the button. A full lens fades into the next control.
 class GlassConfirmation extends StatefulWidget {
   const GlassConfirmation({
     super.key,
     required this.child,
     required this.verified,
+    this.succeeded = true,
     required this.busy,
   });
   final Widget child;
   final bool? verified;
+  final bool succeeded;
   final bool busy;
 
   @override
@@ -489,13 +493,26 @@ class _GlassConfirmationState extends State<GlassConfirmation>
     value: 1,
   );
 
+  GlassButton? _finishing;
+
   @override
   void didUpdateWidget(GlassConfirmation oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (widget.busy) {
+      _finishing = null;
       _flash.value = 1;
-    } else if (widget.verified != null &&
-        widget.verified != oldWidget.verified) {
+    } else if (widget.succeeded &&
+        widget.verified != null &&
+        (oldWidget.busy || widget.verified != oldWidget.verified)) {
+      final previous = oldWidget.child;
+      if (oldWidget.busy && previous is GlassButton && previous.progress > 0) {
+        _finishing = GlassButton(
+          onPressed: null,
+          icon: Icons.check_rounded,
+          label: widget.verified! ? 'Locked' : 'Unlocked',
+          progress: 1,
+        );
+      }
       _flash.forward(from: 0);
     }
   }
@@ -508,7 +525,39 @@ class _GlassConfirmationState extends State<GlassConfirmation>
 
   @override
   Widget build(BuildContext context) => RepaintBoundary(
-    child: CustomPaint(foregroundPainter: _Sweep(_flash), child: widget.child),
+    child: AnimatedBuilder(
+      animation: _flash,
+      builder: (context, _) {
+        final t = _flash.value;
+        final finish =
+            _finishing != null &&
+            t < .52 &&
+            !MediaQuery.disableAnimationsOf(context);
+        return CustomPaint(
+          foregroundPainter: _Sweep(_flash),
+          child: Stack(
+            fit: StackFit.passthrough,
+            children: [
+              Opacity(
+                opacity: finish ? 1 - const Interval(.36, .52).transform(t) : 1,
+                child: finish ? _finishing! : widget.child,
+              ),
+              if (finish && t > .36)
+                Positioned.fill(
+                  child: IgnorePointer(
+                    child: ExcludeSemantics(
+                      child: Opacity(
+                        opacity: const Interval(.36, .52).transform(t),
+                        child: widget.child,
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        );
+      },
+    ),
   );
 }
 

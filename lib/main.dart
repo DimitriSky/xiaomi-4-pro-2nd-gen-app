@@ -6,6 +6,8 @@ import 'package:permission_handler/permission_handler.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'art.dart';
+import 'brand.dart';
+import 'readings.dart';
 import 'bluetooth.dart';
 import 'feedback.dart';
 import 'glass.dart';
@@ -17,6 +19,16 @@ import 'xiaomi_auth.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+  SystemChrome.setSystemUIOverlayStyle(
+    const SystemUiOverlayStyle(
+      statusBarColor: Colors.transparent,
+      systemNavigationBarColor: Colors.transparent,
+      systemNavigationBarDividerColor: Colors.transparent,
+      systemNavigationBarIconBrightness: Brightness.light,
+      systemNavigationBarContrastEnforced: false,
+    ),
+  );
   await loadGlass();
   runApp(ScooterApp(Dashboard()));
 }
@@ -133,10 +145,13 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     }
     if (state == AppLifecycleState.resumed && !d.foreground) {
       d.resume();
+      if (ModalRoute.of(context)?.isCurrent == true) {
+        setState(() => brandReplay++);
+      }
       if (d.paired &&
           !d.busy &&
           (_settingsOpen || ModalRoute.of(context)?.isCurrent == true)) {
-        unawaited(d.refresh(silent: true));
+        unawaited(d.checkOnResume());
       }
     }
   }
@@ -171,6 +186,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       MaterialPageRoute(builder: (_) => DashboardSettings(d)),
     );
     _settingsOpen = false;
+    if (mounted) setState(() => brandReplay++);
     if (editKey == true && mounted) await openAdvancedSetup();
   }
 
@@ -193,9 +209,12 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     }
   }
 
+  int brandReplay = 0;
+
   @override
   Widget build(BuildContext context) => Scaffold(
     body: SafeArea(
+      bottom: false,
       child: ListenableBuilder(
         listenable: d,
         builder: (context, _) {
@@ -203,426 +222,365 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
             return const Center(child: CircularProgressIndicator());
           }
           final connected = d.paired || d.demo;
-          final data = d.data;
-          final locked = data?.locked;
+          final locked = d.data?.locked;
           final accent = locked == false ? const Color(0xffbcd6ff) : lime;
-          final time = d.updated == null
-              ? ''
-              : TimeOfDay.fromDateTime(d.updated!).format(context);
-          return LayoutBuilder(
-            builder: (context, box) {
-              final compact = box.maxHeight < 700;
-              return SingleChildScrollView(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 22,
-                  vertical: 12,
-                ),
-                child: Center(
-                  child: ConstrainedBox(
-                    constraints: BoxConstraints(
-                      maxWidth: 460,
-                      minHeight: (box.maxHeight - 24).clamp(0, double.infinity),
-                    ),
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        Row(
-                          children: [
-                            const CustomPaint(
-                              size: Size.square(36),
-                              painter: Emblem(),
-                            ),
-                            const SizedBox(width: 10),
-                            const Expanded(
-                              child: Text(
-                                'ScooterKey',
-                                style: TextStyle(
-                                  fontWeight: FontWeight.w800,
-                                  fontSize: 21,
-                                  letterSpacing: -.9,
-                                ),
-                              ),
-                            ),
-                            if (d.demo)
-                              TextButton(
-                                onPressed: Tactile.button(d.preview),
-                                child: const Text('Exit demo'),
-                              ),
-                            IconButton.filledTonal(
-                              tooltip: 'Settings',
-                              onPressed: d.busy
-                                  ? null
-                                  : Tactile.button(openSettings),
-                              style: IconButton.styleFrom(
-                                backgroundColor: panel,
-                              ),
-                              icon: const Icon(
-                                Icons.tune_rounded,
-                                color: paper,
-                              ),
-                            ),
-                          ],
+          final inset = MediaQuery.viewPaddingOf(context).bottom;
+          final bottom = inset + 12;
+          final height = d.preferences.glass ? glassHeight : 64.0;
+          return Column(
+            children: [
+              _width(
+                Padding(
+                  padding: const EdgeInsets.only(top: 8, bottom: 6),
+                  child: Row(
+                    children: [
+                      Expanded(child: ScooterBrand(replay: brandReplay)),
+                      if (d.demo)
+                        TextButton(
+                          onPressed: Tactile.button(d.preview),
+                          child: const Text('Exit demo'),
                         ),
-                        Column(
-                          children: [
-                            SizedBox(height: compact ? 12 : 24),
-                            Text(
-                              d.demo
-                                  ? 'DEMO   /   SIMULATED'
-                                  : 'XIAOMI ELECTRIC SCOOTER',
-                              style: TextStyle(
-                                fontSize: 11,
-                                letterSpacing: 2,
-                                fontWeight: FontWeight.w700,
-                                color: d.demo ? lime : muted,
-                              ),
-                            ),
-                            const SizedBox(height: 5),
-                            Text(
-                              !d.demo && d.scooterName != null
-                                  ? d.scooterName!
-                                  : '4 Pro (2nd Gen)',
-                              textAlign: TextAlign.center,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                fontWeight: FontWeight.w700,
-                                fontSize: 30,
-                                letterSpacing: -1.2,
-                              ),
-                            ),
-                            const SizedBox(height: 8),
-                            RepaintBoundary(
-                              child: CustomPaint(
-                                size: Size(
-                                  double.infinity,
-                                  compact ? 160 : 220,
-                                ),
-                                painter: ScooterArt(
-                                  active: locked != false,
-                                  battery: data?.battery,
-                                  range: d.range,
-                                  charging: d.stats.charging == true,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                        if (connected) ...[
-                          Container(
-                            padding: const EdgeInsets.fromLTRB(18, 18, 12, 20),
-                            decoration: BoxDecoration(
-                              color: panel,
-                              borderRadius: BorderRadius.circular(26),
-                            ),
-                            child: Column(
-                              children: [
-                                Row(
-                                  children: [
-                                    Container(
-                                      width: 48,
-                                      height: 48,
-                                      decoration: BoxDecoration(
-                                        color: accent.withValues(alpha: .11),
-                                        shape: BoxShape.circle,
-                                      ),
-                                      child: Icon(
-                                        locked == null
-                                            ? Icons.bluetooth_searching_rounded
-                                            : locked
-                                            ? Icons.lock_rounded
-                                            : Icons.lock_open_rounded,
-                                        color: accent,
-                                      ),
-                                    ),
-                                    const SizedBox(width: 12),
-                                    Expanded(
-                                      child: Semantics(
-                                        liveRegion: true,
-                                        child: Column(
-                                          crossAxisAlignment:
-                                              CrossAxisAlignment.start,
-                                          children: [
-                                            Text(
-                                              d.busy
-                                                  ? 'Working…'
-                                                  : locked == null
-                                                  ? 'Unknown'
-                                                  : locked
-                                                  ? 'Locked'
-                                                  : 'Unlocked',
-                                              style: const TextStyle(
-                                                fontSize: 24,
-                                                fontWeight: FontWeight.w700,
-                                                letterSpacing: -.7,
-                                              ),
-                                            ),
-                                            Text(
-                                              d.progress ??
-                                                  (d.demo
-                                                      ? 'Simulated motor'
-                                                      : locked == null
-                                                      ? 'Refresh to reconnect'
-                                                      : 'Last checked $time'),
-                                              style: const TextStyle(
-                                                fontSize: 13,
-                                                color: muted,
-                                              ),
-                                            ),
-                                          ],
-                                        ),
-                                      ),
-                                    ),
-                                    IconButton(
-                                      onPressed: d.busy || d.refreshing
-                                          ? null
-                                          : Tactile.button(() => d.refresh()),
-                                      tooltip: 'Refresh status',
-                                      icon: d.busy || d.refreshing
-                                          ? const SizedBox.square(
-                                              dimension: 20,
-                                              child: CircularProgressIndicator(
-                                                strokeWidth: 2,
-                                              ),
-                                            )
-                                          : const Icon(Icons.refresh_rounded),
-                                    ),
-                                  ],
-                                ),
-                                const Divider(
-                                  height: 34,
-                                  color: Color(0xff303933),
-                                ),
-                                Row(
-                                  children: [
-                                    Icon(
-                                      d.stats.charging == true
-                                          ? Icons.bolt_rounded
-                                          : Icons.battery_5_bar_rounded,
-                                      size: 19,
-                                      color: accent,
-                                    ),
-                                    const SizedBox(width: 6),
-                                    Expanded(
-                                      child: Text(
-                                        switch (d.stats.charging) {
-                                          true => 'Charging',
-                                          false => 'Not charging',
-                                          null => 'Charging unknown',
-                                        },
-                                        style: TextStyle(
-                                          color: accent,
-                                          fontWeight: FontWeight.w600,
-                                        ),
-                                      ),
-                                    ),
-                                    if (data?.battery != null ||
-                                        d.range != null)
-                                      Text(
-                                        '${data?.battery ?? '—'}%  ·  ${km(d.range)}',
-                                        style: const TextStyle(color: paper),
-                                      ),
-                                  ],
-                                ),
-                                if (d.chargeReached && data != null)
-                                  Padding(
-                                    padding: const EdgeInsets.only(top: 10),
-                                    child: Semantics(
-                                      liveRegion: true,
-                                      child: const Text(
-                                        '90% reached. Unplug to stop charging.',
-                                        style: TextStyle(
-                                          color: lime,
-                                          fontWeight: FontWeight.w700,
-                                        ),
-                                      ),
-                                    ),
-                                  )
-                                else if (d.stats.charging == true &&
-                                    !d.demo &&
-                                    d.preferences.alerts)
-                                  Text(
-                                    d.monitoring
-                                        ? '90% alert active'
-                                        : 'Keep the app open for the 90% alert',
-                                    style: const TextStyle(
-                                      color: muted,
-                                      fontSize: 12,
-                                    ),
-                                  ),
-                                const SizedBox(height: 16),
-                                Row(
-                                  children: [
-                                    metric(
-                                      'Voltage',
-                                      reading(d.stats.voltage, 'V'),
-                                    ),
-                                    metric(
-                                      'Current',
-                                      reading(d.stats.current, 'A'),
-                                    ),
-                                    metric(
-                                      'Power',
-                                      reading(d.stats.watts, 'W'),
-                                    ),
-                                  ],
-                                ),
-                                const SizedBox(height: 12),
-                                Row(
-                                  children: [
-                                    metric(
-                                      'Health',
-                                      d.stats.health == null
-                                          ? '—'
-                                          : '${d.stats.health}%',
-                                    ),
-                                    metric(
-                                      'Cycles',
-                                      d.stats.cycles?.toString() ?? '—',
-                                    ),
-                                    metric('Odometer', km(data?.total)),
-                                  ],
-                                ),
-                              ],
-                            ),
-                          ),
-                        ] else if (!d.busy) ...[
-                          const Column(
-                            children: [
-                              Text(
-                                'Your phone is the key.',
-                                textAlign: TextAlign.center,
-                                style: TextStyle(
-                                  fontSize: 25,
-                                  letterSpacing: -.8,
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              ),
-                              Padding(
-                                padding: EdgeInsets.fromLTRB(12, 10, 12, 14),
-                                child: Text(
-                                  'Lock and unlock your parked scooter over Bluetooth. Set up once, then use it offline.',
-                                  textAlign: TextAlign.center,
-                                  style: TextStyle(
-                                    color: muted,
-                                    fontSize: 16,
-                                    height: 1.45,
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ] else
-                          Center(
-                            child: Text(
-                              d.progress!,
-                              style: const TextStyle(color: lime),
-                            ),
-                          ),
-                        Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            const SizedBox(height: 16),
-                            if (d.error != null)
-                              Container(
-                                margin: const EdgeInsets.only(bottom: 14),
-                                padding: const EdgeInsets.all(14),
-                                decoration: BoxDecoration(
-                                  color: const Color(0xff3a2821),
-                                  borderRadius: BorderRadius.circular(16),
-                                ),
-                                child: Semantics(
-                                  liveRegion: true,
-                                  child: Text(
-                                    d.error!,
-                                    style: const TextStyle(
-                                      color: Color(0xffffc2a7),
-                                      height: 1.4,
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            if (!connected) ...[
-                              FilledButton.icon(
-                                onPressed: d.busy
-                                    ? null
-                                    : Tactile.button(openXiaomiSignIn),
-                                icon: const Icon(Icons.login_rounded),
-                                label: Text(
-                                  d.busy
-                                      ? 'Connecting…'
-                                      : 'Sign in with Xiaomi',
-                                ),
-                              ),
-                              const SizedBox(height: 4),
-                              Wrap(
-                                alignment: WrapAlignment.center,
-                                spacing: 8,
-                                children: [
-                                  TextButton(
-                                    onPressed: d.busy
-                                        ? null
-                                        : Tactile.button(openAdvancedSetup),
-                                    child: const Text(
-                                      'Advanced setup',
-                                      style: TextStyle(color: paper),
-                                    ),
-                                  ),
-                                  TextButton(
-                                    onPressed: d.busy
-                                        ? null
-                                        : Tactile.button(d.preview),
-                                    child: const Text(
-                                      'Try demo mode',
-                                      style: TextStyle(color: muted),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ] else ...[
-                              primaryControl(locked, accent),
-                              Padding(
-                                padding: const EdgeInsets.symmetric(
-                                  vertical: 14,
-                                ),
-                                child: Text(
-                                  d.demo ? 'Demo only · No Bluetooth commands' : 'Use only while parked. Carry a physical lock.',
-                                  textAlign: TextAlign.center,
-                                  style: const TextStyle(
-                                    color: muted,
-                                    fontSize: 13,
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ],
-                        ),
-                      ],
-                    ),
+                      IconButton.filledTonal(
+                        tooltip: 'Settings',
+                        onPressed: d.busy ? null : Tactile.button(openSettings),
+                        style: IconButton.styleFrom(backgroundColor: panel),
+                        icon: const Icon(Icons.tune_rounded, color: paper),
+                      ),
+                    ],
                   ),
                 ),
-              );
-            },
+              ),
+              Expanded(
+                child: LayoutBuilder(
+                  builder: (context, box) {
+                    final reserved = connected
+                        ? height + bottom + 16
+                        : inset + 12;
+                    final available = (box.maxHeight - reserved).clamp(
+                      0.0,
+                      double.infinity,
+                    );
+                    return Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        SingleChildScrollView(
+                          padding: EdgeInsets.only(bottom: reserved),
+                          child: _width(
+                            ConstrainedBox(
+                              constraints: BoxConstraints(minHeight: available),
+                              child: _contents(
+                                context,
+                                available,
+                                connected,
+                                locked,
+                                accent,
+                              ),
+                            ),
+                          ),
+                        ),
+                        if (connected) _footer(bottom, height, locked, accent),
+                      ],
+                    );
+                  },
+                ),
+              ),
+            ],
           );
         },
       ),
     ),
   );
 
-  String km(double? n) =>
-      n == null ? '—' : '${n.toStringAsFixed(n >= 1000 ? 0 : 1)} km';
+  Widget _footer(double bottom, double height, bool? locked, Color accent) =>
+      Align(
+        alignment: Alignment.bottomCenter,
+        child: DecoratedBox(
+          decoration: const BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: [
+                Color(0x00101412),
+                ink,
+                Color(0xee101412),
+                Color(0x99101412),
+              ],
+              stops: [0, .22, .7, 1],
+            ),
+          ),
+          child: Padding(
+            padding: EdgeInsets.only(top: 24, bottom: bottom),
+            child: _width(
+              SizedBox(height: height, child: primaryControl(locked, accent)),
+            ),
+          ),
+        ),
+      );
+
+  Widget _contents(
+    BuildContext context,
+    double available,
+    bool connected,
+    bool? locked,
+    Color accent,
+  ) => Column(
+    mainAxisAlignment: MainAxisAlignment.center,
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      _graphic(available),
+      if (connected) ...[
+        _motor(context, locked, accent),
+        if (d.chargeReached && d.data != null)
+          Padding(
+            padding: const EdgeInsets.only(top: 12),
+            child: Semantics(
+              liveRegion: true,
+              child: const Text(
+                '90% reached. Unplug to stop charging.',
+                textAlign: TextAlign.center,
+                style: TextStyle(color: lime, fontWeight: FontWeight.w700),
+              ),
+            ),
+          ),
+        if (d.stats.charging == true &&
+            !d.demo &&
+            d.preferences.alerts &&
+            !d.chargeReached)
+          Padding(
+            padding: const EdgeInsets.only(top: 12),
+            child: Text(
+              d.monitoring
+                  ? '90% alert active'
+                  : 'Keep the app open for the 90% alert',
+              textAlign: TextAlign.center,
+              style: const TextStyle(color: muted, fontSize: 12),
+            ),
+          ),
+        if (d.preferences.showBattery) ...[
+          const SizedBox(height: 14),
+          BatteryDetails(d.stats),
+        ],
+      ] else if (!d.busy)
+        const Column(
+          children: [
+            Text(
+              'Your phone is the key.',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontSize: 25,
+                letterSpacing: -.8,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            Padding(
+              padding: EdgeInsets.fromLTRB(12, 10, 12, 14),
+              child: Text(
+                'Lock and unlock your parked scooter over Bluetooth. Set up once, then use it offline.',
+                textAlign: TextAlign.center,
+                style: TextStyle(color: muted, fontSize: 16, height: 1.45),
+              ),
+            ),
+          ],
+        )
+      else
+        Center(
+          child: Text(d.progress!, style: const TextStyle(color: lime)),
+        ),
+      if (d.error != null)
+        Container(
+          margin: const EdgeInsets.only(top: 14),
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            color: const Color(0xff3a2821),
+            borderRadius: BorderRadius.circular(16),
+          ),
+          child: Semantics(
+            liveRegion: true,
+            child: Text(
+              d.error!,
+              style: const TextStyle(color: Color(0xffffc2a7), height: 1.4),
+            ),
+          ),
+        ),
+      if (!connected) ...[
+        const SizedBox(height: 20),
+        FilledButton.icon(
+          onPressed: d.busy ? null : Tactile.button(openXiaomiSignIn),
+          icon: const Icon(Icons.login_rounded),
+          label: Text(d.busy ? 'Connecting…' : 'Sign in with Xiaomi'),
+        ),
+        const SizedBox(height: 4),
+        Wrap(
+          alignment: WrapAlignment.center,
+          spacing: 8,
+          children: [
+            TextButton(
+              onPressed: d.busy ? null : Tactile.button(openAdvancedSetup),
+              child: const Text(
+                'Advanced setup',
+                style: TextStyle(color: paper),
+              ),
+            ),
+            TextButton(
+              onPressed: d.busy ? null : Tactile.button(d.preview),
+              child: const Text(
+                'Try demo mode',
+                style: TextStyle(color: muted),
+              ),
+            ),
+          ],
+        ),
+      ],
+    ],
+  );
+
+  Widget _width(Widget child) => Center(
+    heightFactor: 1,
+    child: Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 22),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 460),
+        child: SizedBox(width: double.infinity, child: child),
+      ),
+    ),
+  );
+
+  Widget _graphic(double available) {
+    final data = d.data;
+    final ready =
+        data?.battery != null || d.range != null || data?.total != null;
+    final charging = d.stats.charging == true;
+    final height = (available - (d.preferences.showBattery ? 310 : 122)).clamp(
+      170.0,
+      260.0,
+    );
+    return Semantics(
+      image: true,
+      label: [
+        if (data?.battery != null) 'Battery ${data!.battery}%',
+        if (charging) 'Charging',
+        if (d.range != null) 'Range ${d.range!.toStringAsFixed(1)} km',
+        if (data?.total != null)
+          'Odometer ${data!.total!.toStringAsFixed(1)} km',
+      ].join(', '),
+      child: RepaintBoundary(
+        child: TweenAnimationBuilder<double>(
+          tween: Tween(begin: 0, end: ready ? 1 : 0),
+          duration: Duration(
+            milliseconds: MediaQuery.disableAnimationsOf(context) ? 0 : 720,
+          ),
+          curve: Curves.easeOutCubic,
+          builder: (_, value, _) => CustomPaint(
+            size: Size(double.infinity, height),
+            painter: ScooterArt(
+              active: data?.locked != false,
+              battery: data?.battery,
+              range: d.range,
+              total: data?.total,
+              charging: charging,
+              reveal: value,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _motor(BuildContext context, bool? locked, Color accent) {
+    final time = d.updated == null
+        ? ''
+        : TimeOfDay.fromDateTime(d.updated!).format(context);
+    return Container(
+      padding: const EdgeInsets.fromLTRB(18, 16, 12, 16),
+      decoration: BoxDecoration(
+        color: panel,
+        borderRadius: BorderRadius.circular(26),
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 48,
+            height: 48,
+            decoration: BoxDecoration(
+              color: accent.withValues(alpha: .11),
+              shape: BoxShape.circle,
+            ),
+            child: Icon(
+              locked == null
+                  ? Icons.bluetooth_searching_rounded
+                  : locked
+                  ? Icons.lock_rounded
+                  : Icons.lock_open_rounded,
+              color: accent,
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Semantics(
+              liveRegion: true,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Reading(
+                    d.busy
+                        ? 'Working…'
+                        : locked == null
+                        ? 'Unknown'
+                        : locked
+                        ? 'Locked'
+                        : 'Unlocked',
+                    style: const TextStyle(
+                      fontSize: 24,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: -.7,
+                    ),
+                  ),
+                  Text(
+                    d.progress ??
+                        (d.demo
+                            ? 'Simulated motor'
+                            : locked == null
+                            ? 'Tap Reconnect'
+                            : 'Last checked $time'),
+                    style: const TextStyle(fontSize: 13, color: muted),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          IconButton(
+            onPressed: d.busy ? null : Tactile.button(d.reconnect),
+            tooltip: 'Reconnect',
+            icon: d.busy
+                ? const SizedBox.square(
+                    dimension: 20,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Icon(Icons.refresh_rounded),
+          ),
+        ],
+      ),
+    );
+  }
 
   Widget primaryControl(bool? locked, Color accent) {
-    final button = locked == true
+    final button = locked == true && !d.readingStatus
         ? UnlockSlider(
             glass: d.preferences.glass,
             busy: d.busy,
             onConfirm: d.busy ? null : () => d.run(desired: false),
           )
-        : mainButton(reconnect: locked == null, accent: accent);
+        : mainButton(
+            reconnect: locked == null || d.readingStatus,
+            accent: accent,
+          );
     if (!d.preferences.glass) return button;
-    return GlassConfirmation(verified: locked, busy: d.busy, child: button);
+    return GlassConfirmation(
+      verified: locked,
+      busy: d.busy,
+      succeeded: d.verified || d.demo,
+      child: button,
+    );
   }
 
   Widget mainButton({required bool reconnect, required Color accent}) {
@@ -635,7 +593,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     final action = d.busy
         ? null
         : Tactile.button(
-            () => d.run(desired: reconnect ? null : true),
+            reconnect ? d.reconnect : () => d.run(desired: true),
             pulse: reconnect ? Pulse.tap : Pulse.firm,
           );
     if (d.preferences.glass) {
@@ -649,7 +607,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
           'Connecting…' => .32,
           'Verifying your key…' => .52,
           'Checking motor…' => .68,
-          'Locking motor…' || 'Reading battery & range…' => .88,
+          'Locking motor…' => .88,
           _ => .12,
         },
       );
@@ -661,26 +619,6 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       style: FilledButton.styleFrom(backgroundColor: accent),
     );
   }
-
-  String reading(double? n, String unit) =>
-      n == null ? '—' : '${n.toStringAsFixed(2)} $unit';
-
-  Widget metric(String label, String value) => Expanded(
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        FittedBox(
-          fit: BoxFit.scaleDown,
-          child: Text(
-            value,
-            style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w700),
-          ),
-        ),
-        const SizedBox(height: 2),
-        Text(label, style: const TextStyle(color: muted, fontSize: 13)),
-      ],
-    ),
-  );
 }
 
 class XiaomiSignInScreen extends StatefulWidget {

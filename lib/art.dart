@@ -52,12 +52,15 @@ class Emblem extends CustomPainter {
 class ScooterArt extends CustomPainter {
   final bool active;
   final int? battery;
-  final double? range;
+  final double? range, total;
+  final double reveal;
   final bool charging;
   const ScooterArt({
     this.active = true,
     this.battery,
     this.range,
+    this.total,
+    this.reveal = 1,
     this.charging = false,
   });
   @override
@@ -133,7 +136,7 @@ class ScooterArt extends CustomPainter {
           ..strokeWidth = 1,
       );
     }
-    if (battery != null || range != null) {
+    if (battery != null || range != null || total != null) {
       _gauge(c, halo, accent);
     }
     c.drawOval(
@@ -222,7 +225,7 @@ class ScooterArt extends CustomPainter {
       c.drawArc(
         Rect.fromCircle(center: center, radius: 116),
         math.pi * .9,
-        math.pi * 1.2 * battery! / 100,
+        math.pi * 1.2 * battery! / 100 * reveal,
         false,
         Paint()
           ..style = PaintingStyle.stroke
@@ -237,6 +240,7 @@ class ScooterArt extends CustomPainter {
       double size,
       Color tint, {
       bool bolt = false,
+      bool badge = false,
     }) {
       const icon = Icons.bolt_rounded;
       final tp = TextPainter(
@@ -247,7 +251,7 @@ class ScooterArt extends CustomPainter {
             fontFamily: 'Roboto',
             fontSize: size,
             fontWeight: FontWeight.w700,
-            color: tint,
+            color: tint.withValues(alpha: reveal),
             letterSpacing: -.4,
           ),
           children: [
@@ -265,7 +269,25 @@ class ScooterArt extends CustomPainter {
       )..layout();
       final factor = math.min(1.0, 108 / tp.width);
       c.save();
-      c.translate(center.dx, y);
+      c.translate(center.dx, y + (1 - reveal) * 7);
+      if (badge) {
+        final rect = RRect.fromRectAndRadius(
+          Rect.fromCenter(
+            center: Offset.zero,
+            width: tp.width * factor + 18,
+            height: 21,
+          ),
+          const Radius.circular(8),
+        );
+        c.drawRRect(rect, Paint()..color = panel.withValues(alpha: reveal));
+        c.drawRRect(
+          rect,
+          Paint()
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = .8
+            ..color = accent.withValues(alpha: .32 * reveal),
+        );
+      }
       c.scale(factor);
       tp.paint(c, Offset(-tp.width / 2, -tp.height / 2));
       c.restore();
@@ -274,17 +296,26 @@ class ScooterArt extends CustomPainter {
 
     label(
       battery == null ? '—' : '$battery%',
-      center.dy - 35,
+      center.dy - (total == null ? 35 : 44),
       17,
       color,
       bolt: charging,
     );
     label(
       range == null ? '—' : '${range!.toStringAsFixed(1)} km',
-      center.dy,
+      center.dy - (total == null ? 0 : 14),
       29,
       paper,
     );
+    if (total != null) {
+      label(
+        'ODO   ${total!.toStringAsFixed(total! >= 1000 ? 0 : 1)} km',
+        center.dy + 16,
+        12,
+        paper,
+        badge: true,
+      );
+    }
   }
 
   @override
@@ -292,5 +323,7 @@ class ScooterArt extends CustomPainter {
       oldDelegate.active != active ||
       oldDelegate.battery != battery ||
       oldDelegate.range != range ||
+      oldDelegate.total != total ||
+      oldDelegate.reveal != reveal ||
       oldDelegate.charging != charging;
 }

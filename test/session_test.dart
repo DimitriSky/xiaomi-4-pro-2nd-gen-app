@@ -366,8 +366,8 @@ void main() {
       await first.close();
       await tester.pump(const Duration(seconds: 1));
       d.resume();
-      final check = d.refresh(silent: true);
-      final manual = d.refresh();
+      final check = d.checkOnResume();
+      final manual = d.reconnect();
       await tester.pump(const Duration(seconds: 5));
       await Future.wait([check, manual]);
       expect(connects, 2);

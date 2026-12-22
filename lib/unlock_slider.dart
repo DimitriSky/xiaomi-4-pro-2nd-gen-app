@@ -143,12 +143,12 @@ class _UnlockSliderState extends State<UnlockSlider>
   }
 
   Widget _glassTrack(String label) => SizedBox(
-    height: 96,
+    height: glassHeight,
     child: LayoutBuilder(
       builder: (_, constraints) {
         final width = constraints.maxWidth;
         final travel = width / 2 - 8;
-        _plate.layout(Size(width, 96));
+        _plate.layout(Size(width, glassHeight));
         return AnimatedBuilder(
           animation: _progress,
           builder: (_, _) {
@@ -160,9 +160,9 @@ class _UnlockSliderState extends State<UnlockSlider>
                     1 + .075 * pose.press + (pose.speed * .036).clamp(0, .16);
                 final squash =
                     1 + .058 * pose.press - (pose.speed * .029).clamp(0, .125);
-                final w = travel * stretch, h = 80 * squash;
+                final w = travel * stretch, h = (glassHeight - 16) * squash;
                 final center = 8 + travel * (.5 + pose.position);
-                final origin = Offset(center - w / 2, 48 - h / 2);
+                final origin = Offset(center - w / 2, (glassHeight - h) / 2);
                 return CustomPaint(
                   painter: GlassBed(ribbed: true, pose: pose),
                   child: Stack(
