@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 
@@ -211,31 +213,57 @@ class _UnlockSliderState extends State<UnlockSlider>
                         width: w,
                         height: h,
                         child: IgnorePointer(
-                          child: CustomPaint(
-                            painter: GlassLens(
-                              pose: pose,
-                              plate: _plate,
-                              origin: origin,
+                          child: TweenAnimationBuilder<double>(
+                            tween: Tween(begin: 0, end: 1),
+                            duration: Duration(
+                              milliseconds:
+                                  MediaQuery.disableAnimationsOf(context)
+                                  ? 0
+                                  : 640,
                             ),
-                            child: widget.busy
-                                ? const Center(
-                                    child: SizedBox.square(
-                                      dimension: 50,
-                                      child: CircularProgressIndicator(
-                                        strokeWidth: 2,
-                                        color: glassInk,
+                            builder: (_, t, child) {
+                              final wobble =
+                                  widget.busy ||
+                                      pose.press > .01 ||
+                                      target != 0 ||
+                                      t >= 1
+                                  ? 0.0
+                                  : .16 *
+                                        math.exp(-4.3 * t) *
+                                        math.cos(5.5 * math.pi * t);
+                              return Transform.scale(
+                                scaleX: 1 - wobble,
+                                scaleY: 1 + .74 * wobble,
+                                alignment: Alignment.center,
+                                child: child,
+                              );
+                            },
+                            child: CustomPaint(
+                              painter: GlassLens(
+                                pose: pose,
+                                plate: _plate,
+                                origin: origin,
+                              ),
+                              child: widget.busy
+                                  ? const Center(
+                                      child: SizedBox.square(
+                                        dimension: 50,
+                                        child: CircularProgressIndicator(
+                                          strokeWidth: 2,
+                                          color: glassInk,
+                                        ),
                                       ),
-                                    ),
-                                  )
-                                : _plate.shader == null
-                                ? Icon(
-                                    target >= _threshold
-                                        ? Icons.lock_open_rounded
-                                        : Icons.lock_rounded,
-                                    color: glassInk,
-                                    size: 33,
-                                  )
-                                : null,
+                                    )
+                                  : _plate.shader == null
+                                  ? Icon(
+                                      target >= _threshold
+                                          ? Icons.lock_open_rounded
+                                          : Icons.lock_rounded,
+                                      color: glassInk,
+                                      size: 33,
+                                    )
+                                  : null,
+                            ),
                           ),
                         ),
                       ),

@@ -21,8 +21,12 @@ enum MagneticSound {
   /// Settling thud when a drag cancels and springs back.
   land('land'),
 
-  /// Three warm rising confirmation tones when unlock commits.
-  win('win');
+  /// Rising tones reserved for the charge alert.
+  win('win'),
+
+  /// Play these after verified motor readback, never on gesture release.
+  lock('lock'),
+  unlock('unlock');
 
   const MagneticSound(this.wireName);
   final String wireName;
@@ -139,7 +143,6 @@ class SlideFeedback {
 
   void confirmUnlock() {
     reset();
-    MagneticSound.win.play();
     if (_mobile) unawaited(_send('confirmUnlock'));
   }
 

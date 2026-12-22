@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:permission_handler/permission_handler.dart';
 
 import 'art.dart';
+import 'glass.dart';
 import 'readings.dart';
 import 'scooter.dart';
 
@@ -17,23 +18,26 @@ class DashboardSettings extends StatefulWidget {
 
 class _DashboardSettingsState extends State<DashboardSettings> {
   late final initial = widget.dashboard.preferences;
-  late final divider = TextEditingController(
+  late double divider = initial.divider;
+  late final field = TextEditingController(
     text: initial.divider.toString().replaceFirst(RegExp(r'\.0$'), ''),
   );
-  late bool glass = initial.glass,
-      alerts = initial.alerts,
-      showBattery = initial.showBattery;
-  bool saving = false;
-  String? error;
-
   @override
   void dispose() {
-    divider.dispose();
+    field.dispose();
     super.dispose();
   }
 
-  Future<void> save({bool openKey = false}) async {
-    final value = double.tryParse(divider.text.trim().replaceAll(',', '.'));
+  late bool glass = initial.glass,
+      alerts = initial.alerts,
+      lockLight = initial.lockLight,
+      unlockLight = initial.unlockLight,
+      showBattery = initial.showBattery;
+  String? error;
+  int revision = 0;
+
+  void editDivider(String text) {
+    final value = double.tryParse(text.trim().replaceAll(',', '.'));
     if (value == null ||
         !value.isFinite ||
         value <= 0 ||
@@ -41,79 +45,93 @@ class _DashboardSettingsState extends State<DashboardSettings> {
       setState(() => error = 'Enter a number greater than zero.');
       return;
     }
-    setState(() => saving = true);
+    change(() {
+      divider = value;
+      error = null;
+    });
+  }
+
+  Future<void> change(VoidCallback edit) async {
+    setState(edit);
+    final current = ++revision;
+    final messenger = ScaffoldMessenger.of(context);
     try {
       await widget.dashboard.savePreferences(
         Preferences(
-          divider: value,
+          divider: divider,
           glass: glass,
           alerts: alerts,
           showBattery: showBattery,
+          lockLight: lockLight,
+          unlockLight: unlockLight,
         ),
       );
-      if (mounted) Navigator.pop(context, openKey);
     } catch (_) {
-      if (mounted) {
-        setState(() {
-          saving = false;
-          error = 'Could not save settings. Unlock your phone and try again.';
-        });
+      if (current == revision && messenger.mounted) {
+        messenger.showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Could not save settings. Unlock your phone and try again.',
+            ),
+          ),
+        );
       }
     }
   }
+
+  Widget section(String text) => Padding(
+    padding: const EdgeInsets.only(top: 20, bottom: 4),
+    child: Text(
+      text,
+      style: const TextStyle(
+        color: lime,
+        fontSize: 16,
+        fontWeight: FontWeight.w700,
+      ),
+    ),
+  );
+
+  Widget toggle(
+    String title,
+    bool value,
+    ValueChanged<bool> update, {
+    String? hint,
+    Color? color,
+    bool enabled = true,
+  }) => SwitchListTile.adaptive(
+    contentPadding: EdgeInsets.zero,
+    title: Text(title),
+    subtitle: hint == null ? null : Text(hint),
+    value: value,
+    activeTrackColor: color,
+    onChanged: enabled ? (v) => change(() => update(v)) : null,
+  );
 
   @override
   Widget build(BuildContext context) {
     final d = widget.dashboard;
     return Scaffold(
       appBar: AppBar(title: const Text('Settings'), backgroundColor: ink),
-      bottomNavigationBar: DecoratedBox(
-        decoration: const BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topCenter,
-            end: Alignment.bottomCenter,
-            colors: [Color(0x00101412), ink, ink, Color(0x99101412)],
-            stops: [0, .22, .75, 1],
-          ),
-        ),
-        child: SafeArea(
-          top: false,
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(22, 22, 22, 12),
-            child: Center(
-              heightFactor: 1,
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 476),
-                child: FilledButton(
-                  onPressed: saving ? null : save,
-                  child: const Text('Save settings'),
-                ),
-              ),
-            ),
-          ),
-        ),
-      ),
-      extendBody: true,
       body: SafeArea(
         bottom: false,
         child: Center(
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 520),
             child: ListView(
+              keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
               padding: EdgeInsets.fromLTRB(
                 22,
                 22,
                 22,
-                MediaQuery.paddingOf(context).bottom + 116,
+                MediaQuery.paddingOf(context).bottom + 24,
               ),
               children: [
                 TextField(
-                  controller: divider,
-                  enabled: !saving,
+                  controller: field,
                   keyboardType: const TextInputType.numberWithOptions(
                     decimal: true,
                   ),
-                  onChanged: (_) => setState(() => error = null),
+                  onChanged: editDivider,
                   decoration: InputDecoration(
                     labelText: 'Range divider',
                     prefixText: '÷ ',
@@ -123,55 +141,54 @@ class _DashboardSettingsState extends State<DashboardSettings> {
                     errorMaxLines: 3,
                   ),
                 ),
-                const SizedBox(height: 16),
-                SwitchListTile.adaptive(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('Glass controls'),
-                  subtitle: const Text(
-                    'Turn off to use the original buttons and slider.',
-                  ),
-                  value: glass,
-                  onChanged: saving ? null : (v) => setState(() => glass = v),
+                section('Appearance'),
+                toggle('Glass controls', glass, (v) => glass = v),
+                toggle(
+                  'Blue light on Lock',
+                  lockLight,
+                  (v) => lockLight = v,
+                  color: lockBlue,
+                  enabled: glass,
                 ),
-                const Divider(height: 28),
-                SwitchListTile.adaptive(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('90% charge alert'),
-                  subtitle: Text(
-                    Platform.isAndroid
-                        ? 'Open ScooterKey while charging. Allow notifications and stay in Bluetooth range for screen-off alerts.'
-                        : 'Keep ScooterKey open and stay in Bluetooth range while charging.',
-                  ),
-                  value: alerts,
-                  onChanged: saving ? null : (v) => setState(() => alerts = v),
+                toggle(
+                  'Green light on Unlock',
+                  unlockLight,
+                  (v) => unlockLight = v,
+                  color: unlockGreen,
+                  enabled: glass,
+                ),
+                toggle(
+                  'Show battery details on dashboard',
+                  showBattery,
+                  (v) => showBattery = v,
+                ),
+                const SizedBox(height: 14),
+                ListenableBuilder(
+                  listenable: d,
+                  builder: (_, _) => BatteryDetails(d.stats),
+                ),
+                section('Notifications'),
+                toggle(
+                  '90% charge alert',
+                  alerts,
+                  (v) => alerts = v,
+                  hint: Platform.isAndroid
+                      ? 'Open ScooterKey while charging. Allow notifications and stay in Bluetooth range for screen-off alerts.'
+                      : 'Keep ScooterKey open and stay in Bluetooth range while charging.',
                 ),
                 if (Platform.isAndroid && alerts)
                   TextButton(
                     onPressed: openAppSettings,
                     child: const Text('Notification permissions'),
                   ),
-                const Divider(height: 28),
-                SwitchListTile.adaptive(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('Show battery details on dashboard'),
-                  value: showBattery,
-                  onChanged: saving
-                      ? null
-                      : (v) => setState(() => showBattery = v),
-                ),
-                const SizedBox(height: 10),
-                ListenableBuilder(
-                  listenable: d,
-                  builder: (_, _) => BatteryDetails(d.stats),
-                ),
                 if (!d.demo) ...[
-                  const Divider(height: 44),
+                  const Divider(height: 36),
                   ListTile(
                     contentPadding: EdgeInsets.zero,
                     leading: const Icon(Icons.key_rounded),
                     title: const Text('Key settings'),
                     trailing: const Icon(Icons.chevron_right_rounded),
-                    onTap: saving ? null : () => save(openKey: true),
+                    onTap: () => Navigator.pop(context, true),
                   ),
                 ],
               ],

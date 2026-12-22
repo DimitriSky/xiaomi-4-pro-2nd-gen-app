@@ -7,6 +7,8 @@ import 'glass_motion.dart';
 
 /// Dark, ribbed glass from the Magnetic Theme and Confirm controls.
 const glassHeight = 96.0;
+const lockBlue = Color(0xff62adff);
+const unlockGreen = Color(0xff32e4a4);
 const glassInk = Color(0xfff8f5f1);
 
 ui.FragmentProgram? _refraction;
@@ -227,7 +229,13 @@ Path _wave(Size size, double fill, double phase, {bool back = false}) {
 }
 
 class GlassLens extends CustomPainter {
-  const GlassLens({required this.pose, this.plate, this.origin = Offset.zero});
+  const GlassLens({
+    required this.pose,
+    this.plate,
+    this.origin = Offset.zero,
+    this.confirmation,
+  });
+  final double? confirmation;
   final GlassPlate? plate;
   final Offset origin;
   final GlassPose pose;
@@ -312,7 +320,55 @@ class GlassLens extends CustomPainter {
         c.restore();
       }
     }
-    if (fill > 0) {
+    if (confirmation != null) {
+      // Magnetic's mint lens. A concentric ripple stays centered on the
+      // control, so confirmation never suggests that a drag has started.
+      p
+        ..style = PaintingStyle.fill
+        ..color = Colors.white
+        ..shader = const LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [
+            Color(0xff7bd9b7),
+            Color(0xff0ab07b),
+            Color(0xff05a572),
+            Color(0xff2bac80),
+            Color(0xff158766),
+          ],
+          stops: [0, .36, .7, .91, 1],
+        ).createShader(rect);
+      c.drawRect(rect, p);
+      c.drawRect(
+        rect,
+        p
+          ..shader = const LinearGradient(
+            colors: [Color(0x2b019960), Color(0x00baffd6), Color(0x4374f5c7)],
+            stops: [0, .55, 1],
+          ).createShader(rect),
+      );
+      final t = (confirmation! / .52).clamp(0.0, 1.0);
+      if (t < 1) {
+        final radius = w * (.10 + .60 * Curves.easeOutQuad.transform(t));
+        c.drawRect(
+          rect,
+          p
+            ..shader = ui.Gradient.radial(
+              rect.center,
+              radius,
+              [
+                Colors.transparent,
+                Colors.transparent,
+                Colors.white.withValues(alpha: .18 * (1 - t)),
+                Colors.transparent,
+                Colors.white.withValues(alpha: .46 * (1 - t)),
+                Colors.transparent,
+              ],
+              [0, .50, .59, .69, .78, 1],
+            ),
+        );
+      }
+    } else if (fill > 0) {
       final x = fill * w;
       final wave = _wave(size, fill, pose.phase);
       c.drawPath(
@@ -394,7 +450,10 @@ class GlassLens extends CustomPainter {
 
   @override
   bool shouldRepaint(GlassLens old) =>
-      old.pose != pose || old.origin != origin || old.plate != plate;
+      old.pose != pose ||
+      old.origin != origin ||
+      old.plate != plate ||
+      old.confirmation != confirmation;
 }
 
 class GlassButton extends StatelessWidget {
@@ -404,24 +463,31 @@ class GlassButton extends StatelessWidget {
     required this.label,
     required this.icon,
     required this.progress,
+    this.confirmation,
   });
   final VoidCallback? onPressed;
   final String label;
   final IconData icon;
   final double progress;
+  final double? confirmation;
 
   @override
   Widget build(BuildContext context) => GlassMotion(
     fill: progress,
     builder: (pose) {
       final dy = 2 * pose.press;
-      final scale = 1 - .026 * pose.press;
+      final scale =
+          1 -
+          .026 * pose.press +
+          (confirmation == null ? 0 : .016 * math.exp(-confirmation! * 6));
       final button = TextButton.icon(
         onPressed: onPressed,
         style:
             TextButton.styleFrom(
               foregroundColor: glassInk,
-              disabledForegroundColor: glassInk,
+              disabledForegroundColor: confirmation == null
+                  ? glassInk
+                  : const Color(0xff072b20),
               textStyle: const TextStyle(
                 fontFamily: 'Roboto',
                 fontSize: 18,
@@ -445,8 +511,12 @@ class GlassButton extends StatelessWidget {
               child: Transform.scale(
                 scale: scale,
                 child: CustomPaint(
-                  painter: GlassLens(pose: pose, origin: Offset(8, 8 + dy)),
-                  child: pose.fill == 0
+                  painter: GlassLens(
+                    pose: pose,
+                    origin: Offset(8, 8 + dy),
+                    confirmation: confirmation,
+                  ),
+                  child: pose.fill == 0 || confirmation != null
                       ? button
                       : ShaderMask(
                           blendMode: BlendMode.srcIn,
@@ -474,11 +544,13 @@ class GlassConfirmation extends StatefulWidget {
     required this.child,
     required this.verified,
     this.succeeded = true,
+    this.light,
     required this.busy,
   });
   final Widget child;
   final bool? verified;
   final bool succeeded;
+  final Color? light;
   final bool busy;
 
   @override
@@ -489,30 +561,20 @@ class _GlassConfirmationState extends State<GlassConfirmation>
     with SingleTickerProviderStateMixin {
   late final AnimationController _flash = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 740),
+    duration: const Duration(milliseconds: 960),
     value: 1,
   );
-
-  GlassButton? _finishing;
+  int _generation = 0;
+  bool _finishWave = false;
 
   @override
   void didUpdateWidget(GlassConfirmation oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.busy) {
-      _finishing = null;
+    if (widget.busy || widget.verified == null || !widget.succeeded) {
       _flash.value = 1;
-    } else if (widget.succeeded &&
-        widget.verified != null &&
-        (oldWidget.busy || widget.verified != oldWidget.verified)) {
-      final previous = oldWidget.child;
-      if (oldWidget.busy && previous is GlassButton && previous.progress > 0) {
-        _finishing = GlassButton(
-          onPressed: null,
-          icon: Icons.check_rounded,
-          label: widget.verified! ? 'Locked' : 'Unlocked',
-          progress: 1,
-        );
-      }
+    } else if (oldWidget.busy || oldWidget.verified != widget.verified) {
+      _finishWave = oldWidget.busy && oldWidget.child is GlassButton;
+      _generation++;
       _flash.forward(from: 0);
     }
   }
@@ -524,96 +586,106 @@ class _GlassConfirmationState extends State<GlassConfirmation>
   }
 
   @override
-  Widget build(BuildContext context) => RepaintBoundary(
-    child: AnimatedBuilder(
-      animation: _flash,
-      builder: (context, _) {
-        final t = _flash.value;
-        final finish =
-            _finishing != null &&
-            t < .52 &&
-            !MediaQuery.disableAnimationsOf(context);
-        return CustomPaint(
-          foregroundPainter: _Sweep(_flash),
-          child: Stack(
-            fit: StackFit.passthrough,
-            children: [
-              Opacity(
-                opacity: finish ? 1 - const Interval(.36, .52).transform(t) : 1,
-                child: finish ? _finishing! : widget.child,
+  Widget build(BuildContext context) => AnimatedBuilder(
+    animation: _flash,
+    builder: (context, _) {
+      final t = MediaQuery.disableAnimationsOf(context) ? 1.0 : _flash.value;
+      final age = t * .96 - (_finishWave ? .18 : 0);
+      final incoming = const Interval(
+        .73,
+        1,
+        curve: Curves.easeInOut,
+      ).transform(t);
+      final flash = age < 0 ? 0.0 : math.exp(-age * 2.9);
+      final glow = age < 0 ? 0.0 : (1 - incoming) * (.32 + .68 * flash);
+      // The glow has its own paint bounds outside the fixed 96 dp track.
+      // Both controls keep the same hit target, including during the fade.
+      return Stack(
+        clipBehavior: Clip.none,
+        fit: StackFit.passthrough,
+        children: [
+          Positioned.fill(
+            left: -24,
+            top: -24,
+            right: -24,
+            bottom: -24,
+            child: IgnorePointer(
+              child: CustomPaint(
+                painter: GlassHalo(widget.light, widget.busy, glow),
               ),
-              if (finish && t > .36)
-                Positioned.fill(
-                  child: IgnorePointer(
-                    child: ExcludeSemantics(
-                      child: Opacity(
-                        opacity: const Interval(.36, .52).transform(t),
-                        child: widget.child,
-                      ),
-                    ),
-                  ),
-                ),
-            ],
+            ),
           ),
-        );
-      },
-    ),
+          if (t < 1)
+            Opacity(
+              key: ValueKey(_generation - 1),
+              opacity: 1 - incoming,
+              child: GlassButton(
+                onPressed: null,
+                icon: Icons.check_rounded,
+                label: widget.verified == true ? 'Locked' : 'Unlocked',
+                progress: 1,
+                confirmation: age < 0 ? null : age,
+              ),
+            ),
+          // Keep the arriving handle mounted from its first frame. Recreating
+          // it in a second stack slot restarts its spring and flashes the lens.
+          if (incoming > 0)
+            Opacity(
+              key: ValueKey(_generation),
+              opacity: incoming,
+              child: widget.child,
+            ),
+        ],
+      );
+    },
   );
 }
 
-class _Sweep extends CustomPainter {
-  _Sweep(this.animation) : super(repaint: animation);
-  final Animation<double> animation;
+class GlassHalo extends CustomPainter {
+  const GlassHalo(this.light, this.busy, this.glow);
+  final Color? light;
+  final bool busy;
+  final double glow;
+
   @override
   void paint(Canvas canvas, Size size) {
-    final t = animation.value;
-    if (t >= 1) return;
-    final strength = (1 - t) * (1 - t);
+    final track = (Offset.zero & size).deflate(24);
     final pill = RRect.fromRectAndRadius(
-      Offset.zero & size,
-      Radius.circular(size.height / 2),
+      track,
+      Radius.circular(track.height / 2),
     );
-    final paint = Paint()
-      ..color = const Color(0xff21ebb0).withValues(alpha: .75 * strength)
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 4
-      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 8);
-    canvas.drawRRect(pill, paint);
-    canvas.drawRRect(
-      pill,
-      paint
-        ..maskFilter = null
-        ..strokeWidth = 1.75,
-    );
-    canvas.save();
-    canvas.clipRRect(pill);
-    canvas.drawRRect(
-      pill,
-      paint
-        ..style = PaintingStyle.fill
-        ..color = const Color(0xff0ab07b).withValues(alpha: .54 * strength),
-    );
-    final x = size.width * (1.55 * t - .27);
-    canvas.drawRect(
-      Offset.zero & size,
-      paint
-        ..color = Colors.white
-        ..shader = ui.Gradient.radial(
-          Offset(x, size.height * .6),
-          size.height * .95,
-          [
-            Colors.transparent,
-            Colors.white.withValues(alpha: .38 * (1 - t)),
-            Colors.transparent,
-            Colors.white.withValues(alpha: .25 * (1 - t)),
-            Colors.transparent,
-          ],
-          [0, .38, .5, .65, 1],
-        ),
-    );
-    canvas.restore();
+    void shine(Color color, double intensity) {
+      final paint = Paint()..style = PaintingStyle.stroke;
+      canvas.drawRRect(
+        pill,
+        paint
+          ..strokeWidth = 12
+          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 10)
+          ..color = color.withValues(alpha: .78 * intensity),
+      );
+      canvas.drawRRect(
+        pill.inflate(.65),
+        paint
+          ..strokeWidth = 3
+          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 4)
+          ..color = color.withValues(alpha: .86 * intensity),
+      );
+      canvas.drawRRect(
+        pill.inflate(.6),
+        paint
+          ..strokeWidth = 1.25
+          ..maskFilter = null
+          ..color = color.withValues(alpha: intensity),
+      );
+    }
+
+    if (light != null && glow < 1) {
+      shine(light!, (busy ? .43 : .27) * (1 - glow));
+    }
+    if (glow > 0) shine(const Color(0xff0ae8a5), glow);
   }
 
   @override
-  bool shouldRepaint(_Sweep old) => old.animation != animation;
+  bool shouldRepaint(GlassHalo old) =>
+      old.light != light || old.busy != busy || old.glow != glow;
 }

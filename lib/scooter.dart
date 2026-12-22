@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import 'bluetooth.dart';
+import 'feedback.dart';
 import 'protocol.dart';
 import 'charging.dart';
 
@@ -100,12 +101,14 @@ class Vault {
 
 class Preferences {
   final double divider;
-  final bool glass, alerts, showBattery;
+  final bool glass, alerts, showBattery, lockLight, unlockLight;
   const Preferences({
     this.divider = 2,
     this.glass = true,
     this.alerts = true,
     this.showBattery = true,
+    this.lockLight = true,
+    this.unlockLight = true,
   });
 
   factory Preferences.decode(String raw) {
@@ -116,6 +119,8 @@ class Preferences {
       glass: map['glass'] != false,
       alerts: map['alerts'] != false,
       showBattery: map['showBattery'] != false,
+      lockLight: map['lockLight'] != false,
+      unlockLight: map['unlockLight'] != false,
     );
   }
 
@@ -124,6 +129,8 @@ class Preferences {
     'glass': glass,
     'alerts': alerts,
     'showBattery': showBattery,
+    'lockLight': lockLight,
+    'unlockLight': unlockLight,
   });
 }
 
@@ -185,12 +192,19 @@ class Dashboard extends ChangeNotifier {
   double? get range =>
       data?.range == null ? null : data!.range! / preferences.divider;
 
-  Future<void> savePreferences(Preferences value) async {
-    await vault.savePreferences(value);
-    preferences = value;
-    if (!value.alerts) _alert = ChargeAlert();
-    if (!demo) await _checkAlert();
-    notifyListeners();
+  // A fast sequence of toggles must reach secure storage in order, even
+  // when the settings route is already closing.
+  Future<void> _saving = Future.value();
+  Future<void> savePreferences(Preferences value) {
+    final write = _saving.then((_) async {
+      await vault.savePreferences(value);
+      preferences = value;
+      if (!value.alerts) _alert = ChargeAlert();
+      if (!demo) await _checkAlert();
+      notifyListeners();
+    });
+    _saving = write.catchError((Object _) {});
+    return write;
   }
 
   Future<void> _checkAlert() async {
@@ -412,6 +426,9 @@ class Dashboard extends ChangeNotifier {
     if (current() && _warm == null) await run();
   }
 
+  void _motorSound(bool locked) =>
+      (locked ? MagneticSound.lock : MagneticSound.unlock).play();
+
   Future<void> reconnect() => run(forceReconnect: true);
   bool readingStatus = false;
   bool verified = false;
@@ -466,6 +483,7 @@ class Dashboard extends ChangeNotifier {
     if (busy || !foreground || loading) return;
     if (demo) {
       if (desired != null) {
+        if (data?.locked != desired) _motorSound(desired);
         data = (locked: desired, battery: 84, range: 38.2, total: 624.1);
       }
       updated = DateTime.now();
@@ -635,6 +653,7 @@ class Dashboard extends ChangeNotifier {
       }
       if (!active() && !sent) return;
       verified = true;
+      if (sent && active()) _motorSound(data!.locked);
       bleTiming('verified ${elapsed.elapsedMilliseconds}ms');
       updated = DateTime.now();
       await _widget(data!.locked);

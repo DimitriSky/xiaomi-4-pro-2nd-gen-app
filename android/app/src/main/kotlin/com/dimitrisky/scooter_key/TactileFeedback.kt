@@ -12,8 +12,11 @@ import android.os.VibrationEffect
 import android.os.Vibrator
 import android.provider.Settings
 import android.view.HapticFeedbackConstants
+import io.flutter.FlutterInjector
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.util.concurrent.Executors
 import kotlin.math.PI
 import kotlin.math.exp
@@ -86,6 +89,20 @@ internal class TactileFeedback(private val activity: Activity) : MethodChannel.M
         )
     }
 
+    private val lockPcm by lazy { motorPcm("lock") }
+    private val unlockPcm by lazy { motorPcm("unlock") }
+
+    // The two bundled cues are canonical PCM16 mono WAVs from tool/motor_sounds.py.
+    private fun motorPcm(name: String): ShortArray {
+        val key = FlutterInjector.instance().flutterLoader()
+            .getLookupKeyForAsset("assets/sounds/$name.wav")
+        val wav = activity.assets.open(key).use { it.readBytes() }
+        val samples = ByteBuffer.wrap(wav).order(ByteOrder.LITTLE_ENDIAN)
+        require(samples.getInt(24) == sampleRate && samples.getInt(40) == wav.size - 44)
+        samples.position(44)
+        return ShortArray(samples.remaining() / 2).also { samples.asShortBuffer().get(it) }
+    }
+
     private val tickCache = arrayOfNulls<ShortArray>(21)
 
     private fun tickPcm(step: Int): ShortArray {
@@ -127,6 +144,8 @@ internal class TactileFeedback(private val activity: Activity) : MethodChannel.M
                 "snap" -> snapPcm
                 "land" -> landPcm
                 "win" -> winPcm
+                "lock" -> runCatching { lockPcm }.getOrNull() ?: return@execute
+                "unlock" -> runCatching { unlockPcm }.getOrNull() ?: return@execute
                 else -> stagePcm
             }
             playPcm(pcm)

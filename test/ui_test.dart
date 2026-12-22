@@ -56,6 +56,12 @@ class FakeXiaomiDriver implements XiaomiSignInDriver {
 }
 
 void main() {
+  test('odometer has no padded wheels and keeps one tenths digit', () {
+    expect(odometerDigits(624.1), '6241');
+    expect(odometerDigits(4902.6), '49026');
+    expect(odometerDigits(0.4), '04');
+    expect(odometerDigits(9.99), '100');
+  });
   final preview = Platform.environment['SCOOTER_PREVIEW'];
   setUpAll(loadGlass);
   if (preview != null) {
@@ -154,6 +160,13 @@ void main() {
         .first
         .fill;
     expect(fill(), 1);
+    final halo = tester
+        .widgetList<CustomPaint>(find.byType(CustomPaint))
+        .map((paint) => paint.painter)
+        .whereType<GlassHalo>()
+        .single;
+    expect(halo.glow, greaterThan(.8));
+    expect(tester.getSize(find.byType(GlassConfirmation)), const Size(346, 96));
     await snapshot('success');
     await tester.pumpAndSettle();
     expect(tester.binding.hasScheduledFrame, isFalse);
@@ -265,6 +278,10 @@ void main() {
       expect(art.battery, 84);
       expect(art.total, 624.1);
       expect(art.reveal, 1);
+      expect(
+        tester.widget<GlassConfirmation>(find.byType(GlassConfirmation)).light,
+        unlockGreen,
+      );
       await capture('dashboard');
       if (size.width == 390) {
         await tester.tap(find.byTooltip('Settings'));
@@ -308,9 +325,35 @@ void main() {
 
       expect(find.text('Unlocked'), findsOneWidget);
       expect(tester.getRect(find.byType(GlassButton)), bottom);
+      expect(
+        tester.widget<GlassConfirmation>(find.byType(GlassConfirmation)).light,
+        lockBlue,
+      );
       await capture('unlocked');
       // Lock motor remains a regular button.
-      await tap('Lock motor');
+      await tester.tap(find.text('Lock motor'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 750));
+      final arriving = tester.state(slider);
+      final handle = find.byWidgetPredicate(
+        (widget) =>
+            widget is CustomPaint &&
+            widget.painter is GlassLens &&
+            (widget.painter as GlassLens).slider,
+      );
+      final center = tester.getCenter(handle);
+      final scaledWidth =
+          tester.getTopRight(handle).dx - tester.getTopLeft(handle).dx;
+      await tester.pump(const Duration(milliseconds: 115));
+      expect(tester.getCenter(handle).dx, closeTo(center.dx, .01));
+      expect(
+        tester.getTopRight(handle).dx - tester.getTopLeft(handle).dx,
+        greaterThan(scaledWidth),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.state(slider), same(arriving));
+      expect(tester.getCenter(handle).dx, closeTo(center.dx, .01));
+      expect(tester.getRect(slider), bottom);
       expect(d.data!.locked, true);
       expect(find.text('Slide to unlock'), findsOneWidget);
       await tap('Exit demo');
@@ -531,7 +574,7 @@ void main() {
         isTrue,
       );
 
-      // Full drag past 70% arms (snap), commits (win + confirmUnlock), and unlocks.
+      // The gesture arms first. The simulated motor then confirms the change.
       calls.clear();
       final fullDrag = await tester.startGesture(
         Offset(track.left + 32, track.center.dy),
@@ -552,7 +595,8 @@ void main() {
       );
       expect(
         calls.any(
-          (c) => c.method == 'sound' && (c.arguments as Map)['kind'] == 'win',
+          (c) =>
+              c.method == 'sound' && (c.arguments as Map)['kind'] == 'unlock',
         ),
         isTrue,
       );
@@ -562,6 +606,12 @@ void main() {
       calls.clear();
       await tester.tap(find.text('Lock motor'));
       await tester.pumpAndSettle();
+      expect(
+        calls.where(
+          (c) => c.method == 'sound' && (c.arguments as Map)['kind'] == 'lock',
+        ),
+        hasLength(1),
+      );
       expect(d.data!.locked, true);
       expect(
         calls.any(

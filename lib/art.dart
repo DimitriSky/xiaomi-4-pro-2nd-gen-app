@@ -49,6 +49,11 @@ class Emblem extends CustomPainter {
   bool shouldRepaint(Emblem oldDelegate) => false;
 }
 
+String odometerDigits(double km) {
+  final tenths = (km * 10).round();
+  return '${tenths ~/ 10}${tenths % 10}';
+}
+
 class ScooterArt extends CustomPainter {
   final bool active;
   final int? battery;
@@ -240,7 +245,6 @@ class ScooterArt extends CustomPainter {
       double size,
       Color tint, {
       bool bolt = false,
-      bool badge = false,
     }) {
       const icon = Icons.bolt_rounded;
       final tp = TextPainter(
@@ -270,24 +274,6 @@ class ScooterArt extends CustomPainter {
       final factor = math.min(1.0, 108 / tp.width);
       c.save();
       c.translate(center.dx, y + (1 - reveal) * 7);
-      if (badge) {
-        final rect = RRect.fromRectAndRadius(
-          Rect.fromCenter(
-            center: Offset.zero,
-            width: tp.width * factor + 18,
-            height: 21,
-          ),
-          const Radius.circular(8),
-        );
-        c.drawRRect(rect, Paint()..color = panel.withValues(alpha: reveal));
-        c.drawRRect(
-          rect,
-          Paint()
-            ..style = PaintingStyle.stroke
-            ..strokeWidth = .8
-            ..color = accent.withValues(alpha: .32 * reveal),
-        );
-      }
       c.scale(factor);
       tp.paint(c, Offset(-tp.width / 2, -tp.height / 2));
       c.restore();
@@ -307,15 +293,95 @@ class ScooterArt extends CustomPainter {
       29,
       paper,
     );
-    if (total != null) {
-      label(
-        'ODO   ${total!.toStringAsFixed(total! >= 1000 ? 0 : 1)} km',
-        center.dy + 16,
-        12,
-        paper,
-        badge: true,
+    if (total != null) _odometer(c, center + const Offset(0, 16), total!);
+  }
+
+  // Keep one whole-distance drum even below 1 km. The light wheel is tenths.
+  void _odometer(Canvas canvas, Offset at, double km) {
+    final digits = odometerDigits(km);
+    final width = digits.length * 14.0;
+    canvas.save();
+    canvas.translate(at.dx, at.dy);
+    canvas.scale(math.min(1.0, 106 / width));
+    final rect = Rect.fromCenter(
+      center: Offset.zero,
+      width: width + 5,
+      height: 23,
+    );
+    final casing = RRect.fromRectAndRadius(rect, const Radius.circular(4));
+    canvas.saveLayer(
+      rect.inflate(2),
+      Paint()..color = Colors.white.withValues(alpha: reveal),
+    );
+    canvas.drawRRect(casing, Paint()..color = const Color(0xff070908));
+    canvas.drawRRect(
+      casing,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = .9
+        ..color = const Color(0xff66706c),
+    );
+    const dark = LinearGradient(
+      begin: Alignment.topCenter,
+      end: Alignment.bottomCenter,
+      colors: [
+        Color(0xff0d100f),
+        Color(0xff3c4240),
+        Color(0xff242927),
+        Color(0xff090b0b),
+      ],
+      stops: [0, .32, .6, 1],
+    );
+    const light = LinearGradient(
+      begin: Alignment.topCenter,
+      end: Alignment.bottomCenter,
+      colors: [
+        Color(0xff8b9089),
+        Color(0xfff9f6e8),
+        Color(0xffe9e6db),
+        Color(0xff85877f),
+      ],
+      stops: [0, .32, .6, 1],
+    );
+    for (var i = 0; i < digits.length; i++) {
+      final tenths = i == digits.length - 1;
+      final wheel = Rect.fromLTWH(-width / 2 + i * 14 + .6, -9.5, 12.8, 19);
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(wheel, const Radius.circular(1.4)),
+        Paint()..shader = (tenths ? light : dark).createShader(wheel),
       );
+      canvas.save();
+      canvas.clipRect(wheel);
+      final end = int.parse(digits[i]);
+      final travel = (1 - reveal) * (1 + i * .48);
+      final steps = travel.floor();
+      for (var row = 0; row <= 1; row++) {
+        final text = TextPainter(
+          textDirection: TextDirection.ltr,
+          text: TextSpan(
+            text: '${(end - steps - row) % 10}',
+            style: TextStyle(
+              fontFamily: 'Roboto',
+              fontSize: 15,
+              fontWeight: FontWeight.w800,
+              color: tenths ? const Color(0xff242420) : const Color(0xfffaf8ed),
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
+          ),
+        )..layout();
+        text.paint(
+          canvas,
+          Offset(
+            wheel.center.dx - text.width / 2,
+            -text.height / 2 + (travel - steps - row) * wheel.height,
+          ),
+        );
+        text.dispose();
+      }
+      canvas.restore();
     }
+    canvas.restore();
+    canvas.restore();
   }
 
   @override

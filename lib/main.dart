@@ -521,18 +521,32 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Reading(
-                    d.busy
-                        ? 'Working…'
-                        : locked == null
-                        ? 'Unknown'
-                        : locked
-                        ? 'Locked'
-                        : 'Unlocked',
-                    style: const TextStyle(
-                      fontSize: 24,
-                      fontWeight: FontWeight.w700,
-                      letterSpacing: -.7,
+                  // Only a verified change replaces the title. Keep each
+                  // title anchored to the same left edge, without overlapping
+                  // outgoing letters while a request changes stage.
+                  TweenAnimationBuilder<double>(
+                    key: ValueKey(locked),
+                    tween: Tween(begin: 0, end: 1),
+                    duration: Duration(
+                      milliseconds: MediaQuery.disableAnimationsOf(context)
+                          ? 0
+                          : 180,
+                    ),
+                    builder: (_, opacity, child) =>
+                        Opacity(opacity: opacity, child: child),
+                    child: Text(
+                      locked == null
+                          ? (d.busy ? 'Connecting' : 'Unknown')
+                          : locked
+                          ? 'Locked'
+                          : 'Unlocked',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 24,
+                        fontWeight: FontWeight.w700,
+                        letterSpacing: -.7,
+                      ),
                     ),
                   ),
                   Text(
@@ -542,6 +556,8 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                             : locked == null
                             ? 'Tap Reconnect'
                             : 'Last checked $time'),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                     style: const TextStyle(fontSize: 13, color: muted),
                   ),
                 ],
@@ -579,6 +595,13 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       verified: locked,
       busy: d.busy,
       succeeded: d.verified || d.demo,
+      light: d.readingStatus
+          ? null
+          : switch (locked) {
+              false when d.preferences.lockLight => lockBlue,
+              true when d.preferences.unlockLight => unlockGreen,
+              _ => null,
+            },
       child: button,
     );
   }
