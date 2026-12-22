@@ -212,8 +212,6 @@ class ScooterArt extends CustomPainter {
     line(110, 171, 224, 171, rubber, 7);
     line(119, 170, 191, 170, steel, 1);
     line(206, 170, 219, 170, accent, 2);
-    line(120, 179, 111, 199, steel, 3);
-    line(107, 199, 114, 199, steel, 2);
   }
 
   void _gauge(Canvas c, Offset center, Color accent) {
