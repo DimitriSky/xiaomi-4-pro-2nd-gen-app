@@ -28,6 +28,8 @@ class Peripheral implements Link {
       dropFirstReadReply = false,
       dropWriteReply = false;
   int rejectCode = 0x22;
+  int battery = 82;
+  bool charging = true;
   int writes = 0, requests = 0, readTransfers = 0;
 
   void push(int ch, List<int> data) =>
@@ -76,12 +78,12 @@ class Peripheral implements Link {
 
   @override
   Future<void> send(int ch, List<int> data) async {
-    expect(closed, false);
+    expectSync(closed, false);
     if (ch == Session.control) {
       if (data.first == 164) {
         push(Session.login, [0, 0, 4, 0, 8, dmtu]);
       } else {
-        expect(data, [32, 0, 0, 0]);
+        expectSync(data, [32, 0, 0, 0]);
         push(Session.login, [0, 0, 4, 1, 8, dmtu]); // late management frame
       }
     } else if (ch == Session.login) {
@@ -119,7 +121,7 @@ class Peripheral implements Link {
       push(ch, data);
     } else if (ch == Session.tx) {
       if (word(data) == 0) {
-        expect(data, [0, 0, 0, 0, 1, 0]);
+        expectSync(data, [0, 0, 0, 0, 1, 0]);
         push(Session.rx, Session.ready);
         return;
       }
@@ -129,7 +131,7 @@ class Peripheral implements Link {
       final write = request[4] == 0;
       final desc = request.sublist(6, 9);
       if (write) {
-        expect(desc, Field.lock.descriptor);
+        expectSync(desc, Field.lock.descriptor);
         locked = request.last == 1;
         writes++;
         if (dropWriteReply) {
@@ -166,7 +168,13 @@ class Peripheral implements Link {
       final value = switch ((desc.first, desc[1])) {
         (2, 2) => [locked ? 1 : 0],
         (2, 7) => [0],
-        (1, 2) => [82],
+        (1, 2) => [battery],
+        (1, 4) => hexBytes('00409c45'),
+        (1, 5) => hexBytes('0000c8c2'),
+        (1, 6) => hexBytes('00007ac5'),
+        (3, 10) => [charging ? 1 : 0],
+        (3, 11) => [42],
+        (3, 12) => [97],
         (1, 7) || (2, 6) => hexBytes('0010bd45'),
         _ => throw StateError('unexpected request'),
       };
@@ -210,6 +218,14 @@ class FakeRadio extends Radio {
 }
 
 class MemoryVault extends Vault {
+  String settings = '{}';
+  @override
+  Future<Preferences> preferences() async => Preferences.decode(settings);
+  @override
+  Future<void> savePreferences(Preferences value) async {
+    settings = value.encode();
+  }
+
   Profile? saved;
   @override
   Future<Profile?> read() async => saved;

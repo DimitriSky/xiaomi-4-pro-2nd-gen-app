@@ -5,7 +5,7 @@ Standalone Flutter app (Android & iOS) for the **Xiaomi Electric Scooter 4 Pro (
 <p>
   <img src="docs/welcome.png" alt="Welcome screen" width="230">
   <img src="docs/dashboard.png" alt="Scooter dashboard" width="230">
-  <img src="docs/setup.png" alt="Advanced key setup" width="230">
+  <img src="docs/unlocked.png" alt="Glass lock control" width="230">
 </p>
 
 > **Disclaimer:** ScooterKey is an independent open-source client and is not affiliated with or endorsed by Xiaomi. Keep Xiaomi Home available as a backup and always use a physical lock when parking.
@@ -24,6 +24,20 @@ Standalone Flutter app (Android & iOS) for the **Xiaomi Electric Scooter 4 Pro (
 - **Quick Access & Demo Mode:** Includes an interactive **Try demo mode** (simulated telemetry, zero BLE traffic) plus an Android Quick Settings tile and home-screen widget that open the dashboard without actuating the motor directly.
 
 ---
+
+## Dashboard and charging
+
+The arc behind the scooter shows battery percentage. The range in the center is the scooter estimate divided by **2** by default. Open **Settings** with the top-right sliders icon, edit **Range divider** and tap **Save settings**. Decimal values are supported. Use **1** for the unadjusted estimate. This leaves the odometer unchanged.
+
+**Glass controls** is on by default. Drag the lock handle at least 70% of its travel and release to unlock. Tap **Lock motor** or **Reconnect** once. The amber fill indicates the current connection or command stage. Turn off Glass controls in Settings to restore the original appearance.
+
+Battery readings refresh every 15 seconds on the active Bluetooth connection. The dashboard shows charging status, voltage, current, power, battery health and cycle count. A dash means the scooter did not provide a valid reading.
+
+**90% charge alert** is on by default. Open the dashboard near the charging scooter. At or above 90% while charging, ScooterKey shows a reminder to unplug. It does not control the charger.
+
+- On Android, allow notifications when prompted. Wait for **90% alert active** before switching apps or locking the screen. The ongoing notification indicates that ScooterKey is holding the Bluetooth connection for the alert. Stay nearby and leave the app in recents. Monitoring ends at the target, on unplugging, or on loss of connection. Reopen the dashboard to reconnect.
+- On iOS or with Android notifications disabled, keep the dashboard open for the in-app alert.
+- The demo uses sample readings and never sends charge notifications.
 
 ## One-Time Setup
 
@@ -48,7 +62,7 @@ Standalone Flutter app (Android & iOS) for the **Xiaomi Electric Scooter 4 Pro (
 - **Local Hardware-Backed Vault:** Credentials and scooter identifiers are stored exclusively on-device via `flutter_secure_storage` (Android Keystore / iOS Keychain).
 - **Zero Secret Logging:** Tokens, cookies, BLE keys, PINs, and raw identifiers are redacted from `toString()` representations and never written to logs or analytics.
 - **Screen Protection:** `FLAG_SECURE` is enabled on Android to prevent task-switcher and screenshot leakage.
-- **Scoped Permissions:** Android 12+ requests only `BLUETOOTH_SCAN` (`neverForLocation`) and `BLUETOOTH_CONNECT` — no location permissions are requested on modern Android releases.
+- **Scoped Permissions:** Android 12+ uses `BLUETOOTH_SCAN` (`neverForLocation`) and `BLUETOOTH_CONNECT` for Bluetooth. Android 13+ also requests notification access for charge alerts.
 
 ---
 
@@ -57,7 +71,7 @@ Standalone Flutter app (Android & iOS) for the **Xiaomi Electric Scooter 4 Pro (
 - `lib/protocol.dart` — `OwnerKey` (`KeyFormat.plain` / `KeyFormat.pinEncrypted`), ECDH P-256 + HKDF-SHA256 + AES-CCM login handshake, framed MIoT SPEC channel transport, transaction ID matching, unsolicited push filtering, and bounded read retries.
 - `lib/bluetooth.dart` — BLE permission handling, MiBeacon `0x403D` + embedded MAC discovery, Android MTU negotiation, and serialized GATT notification/write queue.
 - `lib/xiaomi_auth.dart` — System-browser / QR long-polling Xiaomi sign-in, RC4-signed regional device and `/share/askbluetoothkey` lookup, and strict owner JSON / `.env` parser.
-- `lib/scooter.dart` — Backward-compatible secure vault, 20-second foreground session reuse, and parked-motor safety checks.
+- `lib/scooter.dart` — Backward-compatible secure vault, serialized live readings, session reuse, and parked-motor safety checks.
 - `lib/main.dart` & `lib/art.dart` — Dark-and-lime Material 3 UI, Xiaomi onboarding, scooter selector, advanced setup, demo mode, and custom vector artwork.
 - `android/` & `ios/` — Native platform runners, Android Quick Settings `TileService`, home-screen `AppWidgetProvider`, and ephemeral Android 14+ `dataSync` sign-in keep-alive service.
 

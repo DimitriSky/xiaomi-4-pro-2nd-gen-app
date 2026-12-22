@@ -238,7 +238,13 @@ enum Field {
   lock(2, 2),
   riding(2, 7),
   battery(1, 2),
+  voltage(1, 4),
+  current(1, 5),
+  power(1, 6),
   range(1, 7),
+  charging(3, 10),
+  cycles(3, 11),
+  health(3, 12),
   total(2, 6);
 
   final int service, property;

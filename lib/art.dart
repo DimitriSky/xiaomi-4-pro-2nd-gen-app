@@ -51,7 +51,15 @@ class Emblem extends CustomPainter {
 
 class ScooterArt extends CustomPainter {
   final bool active;
-  const ScooterArt({this.active = true});
+  final int? battery;
+  final double? range;
+  final bool charging;
+  const ScooterArt({
+    this.active = true,
+    this.battery,
+    this.range,
+    this.charging = false,
+  });
   @override
   void paint(Canvas c, Size s) {
     final scale = math.min(s.width / 360, s.height / 226);
@@ -124,6 +132,9 @@ class ScooterArt extends CustomPainter {
           ..color = accent.withValues(alpha: i % 4 == 0 ? 0.45 : 0.20)
           ..strokeWidth = 1,
       );
+    }
+    if (battery != null || range != null) {
+      _gauge(c, halo, accent);
     }
     c.drawOval(
       const Rect.fromLTWH(29, 196, 303, 12),
@@ -205,6 +216,83 @@ class ScooterArt extends CustomPainter {
     line(107, 199, 114, 199, steel, 2);
   }
 
+  void _gauge(Canvas c, Offset center, Color accent) {
+    final color = battery != null && battery! <= 15
+        ? const Color(0xffff9866)
+        : accent;
+    if (battery != null && battery! > 0) {
+      c.drawArc(
+        Rect.fromCircle(center: center, radius: 116),
+        math.pi * .9,
+        math.pi * 1.2 * battery! / 100,
+        false,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 3.5
+          ..strokeCap = StrokeCap.round
+          ..color = color,
+      );
+    }
+    void label(
+      String text,
+      double y,
+      double size,
+      Color tint, {
+      bool bolt = false,
+    }) {
+      const icon = Icons.bolt_rounded;
+      final tp = TextPainter(
+        textDirection: TextDirection.ltr,
+        maxLines: 1,
+        text: TextSpan(
+          style: TextStyle(
+            fontFamily: 'Roboto',
+            fontSize: size,
+            fontWeight: FontWeight.w700,
+            color: tint,
+            letterSpacing: -.4,
+          ),
+          children: [
+            if (bolt)
+              TextSpan(
+                text: String.fromCharCode(icon.codePoint),
+                style: TextStyle(
+                  fontFamily: icon.fontFamily,
+                  package: icon.fontPackage,
+                ),
+              ),
+            TextSpan(text: text),
+          ],
+        ),
+      )..layout();
+      final factor = math.min(1.0, 108 / tp.width);
+      c.save();
+      c.translate(center.dx, y);
+      c.scale(factor);
+      tp.paint(c, Offset(-tp.width / 2, -tp.height / 2));
+      c.restore();
+      tp.dispose();
+    }
+
+    label(
+      battery == null ? '—' : '$battery%',
+      center.dy - 35,
+      17,
+      color,
+      bolt: charging,
+    );
+    label(
+      range == null ? '—' : '${range!.toStringAsFixed(1)} km',
+      center.dy,
+      29,
+      paper,
+    );
+  }
+
   @override
-  bool shouldRepaint(ScooterArt oldDelegate) => oldDelegate.active != active;
+  bool shouldRepaint(ScooterArt oldDelegate) =>
+      oldDelegate.active != active ||
+      oldDelegate.battery != battery ||
+      oldDelegate.range != range ||
+      oldDelegate.charging != charging;
 }

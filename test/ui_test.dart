@@ -14,11 +14,6 @@ import 'package:scooter_key/xiaomi_auth.dart';
 
 import 'session_test.dart' show FakeRadio, MemoryVault, Peripheral;
 
-class EmptyVault extends Vault {
-  @override
-  Future<Profile?> read() async => null;
-}
-
 class FakeXiaomiDriver implements XiaomiSignInDriver {
   FakeXiaomiDriver({
     this.result = const [],
@@ -89,7 +84,7 @@ void main() {
       tester.view.physicalSize = size;
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
-      final d = Dashboard(vault: EmptyVault());
+      final d = Dashboard(vault: MemoryVault());
       final key = GlobalKey();
       await tester.pumpWidget(RepaintBoundary(key: key, child: ScooterApp(d)));
       await tester.pumpAndSettle();
@@ -135,6 +130,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('Unlocked'), findsOneWidget);
+      await capture('unlocked');
       // Lock motor remains a regular button.
       await tap('Lock motor');
       expect(d.data!.locked, true);
@@ -301,7 +297,7 @@ void main() {
         );
       });
 
-      final d = Dashboard(vault: EmptyVault());
+      final d = Dashboard(vault: MemoryVault());
       tester.view.devicePixelRatio = 1;
       tester.view.physicalSize = const Size(390, 820);
       addTearDown(tester.view.resetPhysicalSize);
@@ -328,10 +324,11 @@ void main() {
       // Short drag (< 70%) springs back without unlocking and plays touch + land.
       final slider = find.byType(UnlockSlider);
       final track = tester.getRect(slider);
+      final travel = track.width / 2 - 8;
       final shortDrag = await tester.startGesture(
         Offset(track.left + 32, track.center.dy),
       );
-      await shortDrag.moveBy(Offset(track.width * 0.35, 0));
+      await shortDrag.moveBy(Offset(travel * 0.65, 0));
       await tester.pump(const Duration(milliseconds: 50));
       await shortDrag.up();
       await tester.pumpAndSettle();
@@ -361,9 +358,9 @@ void main() {
       final fullDrag = await tester.startGesture(
         Offset(track.left + 32, track.center.dy),
       );
-      await fullDrag.moveBy(Offset(track.width * 0.45, 0));
+      await fullDrag.moveBy(Offset(travel * 0.45, 0));
       await tester.pump(const Duration(milliseconds: 40));
-      await fullDrag.moveBy(Offset(track.width * 0.45, 0));
+      await fullDrag.moveBy(Offset(travel * 0.45, 0));
       await tester.pump(const Duration(milliseconds: 40));
       await fullDrag.up();
       await tester.pumpAndSettle();

@@ -28,7 +28,7 @@ private fun Context.dashboard() = Intent(this, MainActivity::class.java).apply {
     flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
 }
 
-private fun Context.shortcut() = PendingIntent.getActivity(
+internal fun Context.shortcut() = PendingIntent.getActivity(
     this, 0, dashboard(), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
 )
 
@@ -42,6 +42,7 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
+        stopService(Intent(this, ChargeMonitorService::class.java))
         tactileFeedback?.dispose()
         tactileFeedback = null
         try {
@@ -97,6 +98,33 @@ class MainActivity : FlutterActivity() {
                 }
             }
         }
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "scooter/charge")
+            .setMethodCallHandler { call, result ->
+                val service = Intent(this, ChargeMonitorService::class.java)
+                try {
+                    when (call.method) {
+                        "start" -> {
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                startForegroundService(service)
+                            } else {
+                                startService(service)
+                            }
+                            result.success(true)
+                        }
+                        "stop" -> {
+                            stopService(service)
+                            result.success(null)
+                        }
+                        "alert" -> {
+                            showChargeAlert(call.arguments as Int)
+                            result.success(null)
+                        }
+                        else -> result.notImplemented()
+                    }
+                } catch (_: RuntimeException) {
+                    result.error("charge", "Charge notification unavailable", null)
+                }
+            }
         deliverOAuthIntent(intent)
         val feedback = TactileFeedback(this)
         tactileFeedback = feedback

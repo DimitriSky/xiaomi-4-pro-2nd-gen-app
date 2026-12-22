@@ -8,6 +8,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import 'bluetooth.dart';
 import 'protocol.dart';
+import 'charging.dart';
 
 class Profile {
   final String id;
@@ -85,14 +86,41 @@ class Vault {
   Future<void> save(Profile p) =>
       _store.write(key: _entry, value: encodeProfile(p));
 
+  static const _preferences = 'scooter.dashboard.v1';
+  Future<Preferences> preferences() async {
+    final raw = await _store.read(key: _preferences);
+    return raw == null ? const Preferences() : Preferences.decode(raw);
+  }
+
+  Future<void> savePreferences(Preferences value) =>
+      _store.write(key: _preferences, value: value.encode());
+
   Future<void> delete() => _store.delete(key: _entry);
+}
+
+class Preferences {
+  final double divider;
+  final bool glass, alerts;
+  const Preferences({this.divider = 2, this.glass = true, this.alerts = true});
+
+  factory Preferences.decode(String raw) {
+    final map = jsonDecode(raw) as Map;
+    final divisor = (map['divider'] as num?)?.toDouble();
+    return Preferences(
+      divider: divisor != null && divisor.isFinite && divisor > 0 ? divisor : 2,
+      glass: map['glass'] != false,
+      alerts: map['alerts'] != false,
+    );
+  }
+
+  String encode() =>
+      jsonEncode({'divider': divider, 'glass': glass, 'alerts': alerts});
 }
 
 typedef Snapshot = ({bool locked, int? battery, double? range, double? total});
 double? distance(List<int>? v) {
-  if (v == null || v.length != 4) return null;
-  final km = ByteData.sublistView(bytes(v)).getFloat32(0, Endian.little) / 100;
-  return km.isFinite && km >= 0 ? km : null;
+  final km = scaledFloat(v);
+  return km != null && km >= 0 ? km : null;
 }
 
 Future<bool> lockState(Session session) async {
@@ -134,35 +162,128 @@ Future<bool> applyLock(
 }
 
 class Dashboard extends ChangeNotifier {
-  Dashboard({Radio? radio, Vault? vault})
+  Dashboard({Radio? radio, Vault? vault, ChargeNotifications? notifications})
     : radio = radio ?? Radio(),
+      notifications = notifications ?? ChargeNotifications(),
       vault = vault ?? Vault();
+  final ChargeNotifications notifications;
+  Preferences preferences = const Preferences();
+  ChargeStats stats = const ChargeStats();
+  ChargeAlert _alert = ChargeAlert();
+  bool get chargeReached => preferences.alerts && _alert.reached;
+  bool monitoring = false;
+  double? get range =>
+      data?.range == null ? null : data!.range! / preferences.divider;
+
+  Future<void> savePreferences(Preferences value) async {
+    await vault.savePreferences(value);
+    preferences = value;
+    if (!value.alerts) _alert = ChargeAlert();
+    if (!demo) await _checkAlert();
+    notifyListeners();
+  }
+
+  Future<void> _checkAlert() async {
+    final level = data?.battery;
+    final charging = stats.charging;
+    if (preferences.alerts && _alert.observe(charging, level)) {
+      unawaited(notifications.alert(level!));
+    }
+    if (!preferences.alerts ||
+        charging != true ||
+        level == null ||
+        level >= ChargeAlert.threshold ||
+        _warm == null) {
+      _stopMonitoring();
+    } else if (foreground && !monitoring) {
+      final session = _warm;
+      final started = await notifications.start();
+      if (started && (_warm != session || !preferences.alerts)) {
+        await notifications.stop();
+      } else {
+        monitoring = started;
+      }
+    }
+  }
+
+  void _stopMonitoring() {
+    if (monitoring) unawaited(notifications.stop());
+    monitoring = false;
+  }
+
   final Radio radio;
   final Vault vault;
   String? device, scooterMac, scooterName, progress, error;
   KeyFormat? savedFormat;
   bool loading = true, demo = false, foreground = true;
   int _generation = 0;
-  // Keep the authenticated BLE session alive while the app stays in the
-  // foreground so consecutive lock/unlock/refresh actions run immediately
-  // without re-scanning or repeating the ECDH handshake. Always released
-  // immediately in background() so the scooter's single BLE slot stays free.
-  static const _warmTimeout = Duration(minutes: 3);
+  // Only one SPEC transfer may be in flight. A manual action takes priority
+  // after the current poll field, without dropping the authenticated link.
   Session? _warm;
-  Timer? _expiry;
+  Timer? _pollTimer;
+  Future<void>? _polling;
   Future<void> _closing = Future.value();
   Future<void> release() {
-    _expiry?.cancel();
+    _pollTimer?.cancel();
+    _stopMonitoring();
     final previous = _warm;
     _warm = null;
     if (previous != null) _closing = previous.link.close();
     return _closing;
   }
 
-  void _keepWarm(Session session) {
-    _expiry?.cancel();
-    _warm = session;
-    _expiry = Timer(_warmTimeout, release);
+  void _schedulePoll() {
+    _pollTimer?.cancel();
+    if (_warm == null) return;
+    _pollTimer = Timer(const Duration(seconds: 15), () async {
+      if (busy || _warm == null) return;
+      _polling = _poll(_warm!);
+      await _polling;
+      _polling = null;
+      if (!busy) _schedulePoll();
+    });
+  }
+
+  static const _telemetry = [
+    Field.battery,
+    Field.range,
+    Field.total,
+    Field.charging,
+    Field.voltage,
+    Field.current,
+    Field.power,
+    Field.cycles,
+    Field.health,
+  ];
+
+  void _publish(bool locked, Map<Field, List<int>?> values) {
+    data = (
+      locked: locked,
+      battery: singleByte(values[Field.battery], max: 100),
+      range: distance(values[Field.range]),
+      total: distance(values[Field.total]),
+    );
+    stats = ChargeStats.decode(values);
+  }
+
+  Future<void> _poll(Session session) async {
+    bool active() => session == _warm && !busy && (foreground || monitoring);
+    try {
+      final values = <Field, List<int>?>{};
+      for (final field in _telemetry) {
+        if (!active()) return;
+        values[field] = await session.read(field);
+      }
+      if (!active()) return;
+      _publish(data!.locked, values);
+      await _checkAlert();
+      if (!foreground && !monitoring) await release();
+    } catch (_) {
+      if (session != _warm) return;
+      await release();
+      error = 'Live readings paused. Refresh to reconnect.';
+    }
+    notifyListeners();
   }
 
   Snapshot? data;
@@ -189,6 +310,11 @@ class Dashboard extends ChangeNotifier {
 
   Future<void> start() async {
     try {
+      preferences = await vault.preferences();
+    } catch (_) {
+      // A missing or damaged display preference must never block authentication.
+    }
+    try {
       final profile = await vault.read();
       device = profile?.id;
       scooterMac = profile?.mac;
@@ -205,12 +331,22 @@ class Dashboard extends ChangeNotifier {
   void background() {
     foreground = false;
     _generation++;
-    unawaited(release());
+    if (!monitoring || busy) unawaited(release());
   }
 
   void preview() {
     if (busy || paired) return;
     demo = !demo;
+    stats = demo
+        ? const ChargeStats(
+            charging: true,
+            health: 98,
+            cycles: 37,
+            voltage: 51.8,
+            current: 1.7,
+            watts: 88.1,
+          )
+        : const ChargeStats();
     data = demo ? (locked: true, battery: 84, range: 38.2, total: 624.1) : null;
     error = null;
     updated = demo ? DateTime.now() : null;
@@ -226,6 +362,8 @@ class Dashboard extends ChangeNotifier {
       scooterMac = null;
       scooterName = null;
       savedFormat = null;
+      _alert = ChargeAlert();
+      stats = const ChargeStats();
       data = null;
       updated = null;
       error = null;
@@ -258,7 +396,12 @@ class Dashboard extends ChangeNotifier {
     bool sent = false;
     error = null;
     try {
-      _expiry?.cancel();
+      _pollTimer?.cancel();
+      if (_polling != null) {
+        _stage('Checking connection…');
+        await _polling;
+        if (!active()) return;
+      }
 
       Future<({Session session, String id, String? mac})> openFresh() async {
         _stage('Looking for your scooter…');
@@ -334,7 +477,7 @@ class Dashboard extends ChangeNotifier {
             },
           );
           if (active()) {
-            _keepWarm(activeSession);
+            _warm = activeSession;
             link = null;
           }
           data = (
@@ -358,28 +501,24 @@ class Dashboard extends ChangeNotifier {
             savedFormat = setup.format;
           }
           _stage('Reading battery & range…');
-          List<int>? battery;
-          double? range, total;
+          final values = <Field, List<int>?>{};
           try {
-            battery = await activeSession.read(Field.battery);
-            range = distance(await activeSession.read(Field.range));
-            total = distance(await activeSession.read(Field.total));
+            for (final field in _telemetry) {
+              if (!active()) break;
+              values[field] = await activeSession.read(field);
+            }
             if (active()) {
-              _keepWarm(activeSession);
+              _warm = activeSession;
               link = null;
             }
           } catch (_) {
-            // A missing optional reading does not invalidate the motor read.
             error = 'Some telemetry is unavailable. Motor status was verified.';
           }
-          data = (
-            locked: locked,
-            battery: battery?.length == 1 && battery!.first <= 100
-                ? battery.first
-                : null,
-            range: range,
-            total: total,
-          );
+          if (active()) {
+            if (setup != null) _alert = ChargeAlert();
+            _publish(locked, values);
+            await _checkAlert();
+          }
         }
       }
 
@@ -417,7 +556,9 @@ class Dashboard extends ChangeNotifier {
               _ =>
                 'Could not verify the connection. Close Xiaomi Home and retry.',
             };
+      _stopMonitoring();
       if (desired != null || paired) {
+        stats = const ChargeStats();
         data = null;
         updated = null;
         await _widget(null);
@@ -427,6 +568,7 @@ class Dashboard extends ChangeNotifier {
         await link?.close();
       } finally {
         _stage(null);
+        _schedulePoll();
       }
     }
   }

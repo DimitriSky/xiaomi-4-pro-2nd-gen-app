@@ -8,6 +8,8 @@ import 'package:url_launcher/url_launcher.dart';
 import 'art.dart';
 import 'bluetooth.dart';
 import 'feedback.dart';
+import 'glass.dart';
+import 'settings.dart';
 import 'protocol.dart';
 import 'scooter.dart';
 import 'unlock_slider.dart';
@@ -118,6 +120,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    unawaited(d.release());
     super.dispose();
   }
 
@@ -129,7 +132,9 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     }
     if (state == AppLifecycleState.resumed && !d.foreground) {
       d.foreground = true;
-      if (d.paired && !d.busy && ModalRoute.of(context)?.isCurrent == true) {
+      if (d.paired &&
+          !d.busy &&
+          (_settingsOpen || ModalRoute.of(context)?.isCurrent == true)) {
         unawaited(d.run());
       }
     }
@@ -157,6 +162,17 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     }
   }
 
+  bool _settingsOpen = false;
+  Future<void> openSettings() async {
+    _settingsOpen = true;
+    final editKey = await Navigator.push<bool>(
+      context,
+      MaterialPageRoute(builder: (_) => DashboardSettings(d)),
+    );
+    _settingsOpen = false;
+    if (editKey == true && mounted) await openAdvancedSetup();
+  }
+
   Future<void> openAdvancedSetup() async {
     if (d.busy) return;
     await d.release();
@@ -171,6 +187,8 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
         setupMac: result.mac,
         setupName: result.name,
       );
+    } else if (mounted && d.paired && d.foreground) {
+      await d.run();
     }
   }
 
@@ -229,21 +247,20 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                               TextButton(
                                 onPressed: Tactile.button(d.preview),
                                 child: const Text('Exit demo'),
-                              )
-                            else
-                              IconButton.filledTonal(
-                                tooltip: 'Key settings',
-                                onPressed: d.busy
-                                    ? null
-                                    : Tactile.button(openAdvancedSetup),
-                                style: IconButton.styleFrom(
-                                  backgroundColor: panel,
-                                ),
-                                icon: const Icon(
-                                  Icons.tune_rounded,
-                                  color: paper,
-                                ),
                               ),
+                            IconButton.filledTonal(
+                              tooltip: 'Settings',
+                              onPressed: d.busy
+                                  ? null
+                                  : Tactile.button(openSettings),
+                              style: IconButton.styleFrom(
+                                backgroundColor: panel,
+                              ),
+                              icon: const Icon(
+                                Icons.tune_rounded,
+                                color: paper,
+                              ),
+                            ),
                           ],
                         ),
                         Column(
@@ -281,7 +298,12 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                                   double.infinity,
                                   compact ? 160 : 220,
                                 ),
-                                painter: ScooterArt(active: locked != false),
+                                painter: ScooterArt(
+                                  active: locked != false,
+                                  battery: data?.battery,
+                                  range: d.range,
+                                  charging: d.stats.charging == true,
+                                ),
                               ),
                             ),
                           ],
@@ -372,25 +394,92 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                                   color: Color(0xff303933),
                                 ),
                                 Row(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Icon(
+                                      d.stats.charging == true
+                                          ? Icons.bolt_rounded
+                                          : Icons.battery_5_bar_rounded,
+                                      size: 19,
+                                      color: accent,
+                                    ),
+                                    const SizedBox(width: 6),
+                                    Expanded(
+                                      child: Text(
+                                        switch (d.stats.charging) {
+                                          true => 'Charging',
+                                          false => 'Not charging',
+                                          null => 'Charging unknown',
+                                        },
+                                        style: TextStyle(
+                                          color: accent,
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                      ),
+                                    ),
+                                    if (data != null)
+                                      Text(
+                                        '${data.battery ?? '—'}%  ·  ${km(d.range)}',
+                                        style: const TextStyle(color: paper),
+                                      ),
+                                  ],
+                                ),
+                                if (d.chargeReached && data != null)
+                                  Padding(
+                                    padding: const EdgeInsets.only(top: 10),
+                                    child: Semantics(
+                                      liveRegion: true,
+                                      child: const Text(
+                                        '90% reached. Unplug to stop charging.',
+                                        style: TextStyle(
+                                          color: lime,
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                      ),
+                                    ),
+                                  )
+                                else if (d.stats.charging == true &&
+                                    !d.demo &&
+                                    d.preferences.alerts)
+                                  Text(
+                                    d.monitoring
+                                        ? '90% alert active'
+                                        : 'Keep the app open for the 90% alert',
+                                    style: const TextStyle(
+                                      color: muted,
+                                      fontSize: 12,
+                                    ),
+                                  ),
+                                const SizedBox(height: 16),
+                                Row(
                                   children: [
                                     metric(
-                                      'Battery',
-                                      data?.battery == null
+                                      'Voltage',
+                                      reading(d.stats.voltage, 'V'),
+                                    ),
+                                    metric(
+                                      'Current',
+                                      reading(d.stats.current, 'A'),
+                                    ),
+                                    metric(
+                                      'Power',
+                                      reading(d.stats.watts, 'W'),
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: 12),
+                                Row(
+                                  children: [
+                                    metric(
+                                      'Health',
+                                      d.stats.health == null
                                           ? '—'
-                                          : '${data!.battery}%',
-                                      Icons.battery_5_bar_rounded,
+                                          : '${d.stats.health}%',
                                     ),
                                     metric(
-                                      'Range',
-                                      km(data?.range),
-                                      Icons.route_outlined,
+                                      'Cycles',
+                                      d.stats.cycles?.toString() ?? '—',
                                     ),
-                                    metric(
-                                      'Odometer',
-                                      km(data?.total),
-                                      Icons.speed_rounded,
-                                    ),
+                                    metric('Odometer', km(data?.total)),
                                   ],
                                 ),
                               ],
@@ -490,38 +579,18 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                                 ],
                               ),
                             ] else ...[
-                              if (locked == null)
-                                FilledButton.icon(
-                                  onPressed: d.busy
-                                      ? null
-                                      : Tactile.button(() => d.run()),
-                                  icon: const Icon(Icons.bluetooth_rounded),
-                                  label: Text(
-                                    d.busy ? 'Reading status…' : 'Reconnect',
-                                  ),
-                                )
-                              else if (locked)
+                              if (locked == true)
                                 UnlockSlider(
+                                  glass: d.preferences.glass,
                                   busy: d.busy,
                                   onConfirm: d.busy
                                       ? null
                                       : () => d.run(desired: false),
                                 )
                               else
-                                FilledButton.icon(
-                                  onPressed: d.busy
-                                      ? null
-                                      : Tactile.button(
-                                          () => d.run(desired: true),
-                                          pulse: Pulse.firm,
-                                        ),
-                                  style: FilledButton.styleFrom(
-                                    backgroundColor: accent,
-                                  ),
-                                  icon: const Icon(Icons.lock_outline_rounded),
-                                  label: Text(
-                                    d.busy ? 'Please wait…' : 'Lock motor',
-                                  ),
+                                mainButton(
+                                  reconnect: locked == null,
+                                  accent: accent,
                                 ),
                               Padding(
                                 padding: const EdgeInsets.symmetric(
@@ -554,12 +623,50 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   String km(double? n) =>
       n == null ? '—' : '${n.toStringAsFixed(n >= 1000 ? 0 : 1)} km';
 
-  Widget metric(String label, String value, IconData icon) => Expanded(
+  Widget mainButton({required bool reconnect, required Color accent}) {
+    final label = reconnect
+        ? (d.busy ? 'Reading status…' : 'Reconnect')
+        : (d.busy ? 'Please wait…' : 'Lock motor');
+    final icon = reconnect
+        ? Icons.bluetooth_rounded
+        : Icons.lock_outline_rounded;
+    final action = d.busy
+        ? null
+        : Tactile.button(
+            () => d.run(desired: reconnect ? null : true),
+            pulse: reconnect ? Pulse.tap : Pulse.firm,
+          );
+    if (d.preferences.glass) {
+      return GlassButton(
+        onPressed: action,
+        label: label,
+        icon: icon,
+        progress: switch (d.progress) {
+          null => 0,
+          'Looking for your scooter…' => .15,
+          'Connecting…' => .32,
+          'Verifying your key…' => .52,
+          'Checking motor…' => .68,
+          'Locking motor…' || 'Reading battery & range…' => .88,
+          _ => .12,
+        },
+      );
+    }
+    return FilledButton.icon(
+      onPressed: action,
+      icon: Icon(icon),
+      label: Text(label),
+      style: FilledButton.styleFrom(backgroundColor: accent),
+    );
+  }
+
+  String reading(double? n, String unit) =>
+      n == null ? '—' : '${n.toStringAsFixed(2)} $unit';
+
+  Widget metric(String label, String value) => Expanded(
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Icon(icon, size: 19, color: muted),
-        const SizedBox(height: 8),
         FittedBox(
           fit: BoxFit.scaleDown,
           child: Text(

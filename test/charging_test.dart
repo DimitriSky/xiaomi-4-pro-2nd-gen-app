@@ -1,0 +1,206 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:scooter_key/charging.dart';
+import 'package:scooter_key/main.dart';
+import 'package:scooter_key/glass.dart';
+import 'package:scooter_key/protocol.dart';
+import 'package:scooter_key/scooter.dart';
+import 'package:scooter_key/unlock_slider.dart';
+
+import 'session_test.dart' show FakeRadio, MemoryVault, fixtureOwner;
+
+class TestNotifications extends ChargeNotifications {
+  bool running = false;
+  final levels = <int>[];
+
+  @override
+  Future<bool> start() async => running = true;
+
+  @override
+  Future<void> stop() async {
+    running = false;
+  }
+
+  @override
+  Future<void> alert(int level) async {
+    levels.add(level);
+  }
+}
+
+void main() {
+  test('reject invalid fields and preserve signed charging measurements', () {
+    final stats = ChargeStats.decode({
+      Field.charging: [2],
+      Field.health: [101],
+      Field.cycles: [0, 1],
+      Field.voltage: [0, 0, 128, 127],
+      Field.current: [0, 0, 200, 194],
+      Field.power: [0],
+    });
+    expect(stats.charging, isNull);
+    expect(stats.health, isNull);
+    expect(stats.cycles, isNull);
+    expect(stats.voltage, isNull);
+    expect(stats.current, -1);
+    expect(stats.watts, isNull);
+    expect(Preferences.decode('{"divider":0}').divider, 2);
+  });
+
+  test('alert once per charge at or above 90%, including skipped samples', () {
+    final a = ChargeAlert();
+    expect(a.observe(false, 95), isFalse);
+    expect(a.observe(null, 95), isFalse);
+    expect(a.observe(true, 89), isFalse);
+    expect(a.observe(true, 91), isTrue);
+    expect(a.observe(null, null), isFalse);
+    expect(a.observe(true, 92), isFalse);
+    expect(a.observe(false, 92), isFalse);
+    expect(a.observe(true, 90), isTrue);
+  });
+
+  testWidgets(
+    'live monitor reads on the same link, alerts and disconnects in background',
+    (tester) async {
+      final radio = FakeRadio();
+      final n = TestNotifications();
+      final d = Dashboard(radio: radio, notifications: n, vault: MemoryVault())
+        ..select = (_) async => null;
+      await d.start();
+      final pair = d.run(setup: fixtureOwner);
+      await tester.pump(const Duration(seconds: 5));
+      await pair;
+      expect(d.error, isNull);
+      expect(d.range, 30.25);
+      expect(d.stats.voltage, 50);
+      expect(d.stats.cycles, 42);
+      expect(d.stats.health, 97);
+      expect(d.stats.watts, -40);
+      expect(n.running, isTrue);
+      d.background();
+      radio.peripheral.battery = 90;
+      await d.run(desired: true);
+      await tester.pump(const Duration(seconds: 17));
+      expect(d.data?.battery, 90);
+      expect(d.chargeReached, isTrue);
+      expect(n.levels, [90]);
+      expect(n.running, isFalse);
+      expect(radio.scans, 1);
+      expect(radio.peripheral.writes, 0);
+      expect(radio.peripheral.closed, isTrue);
+      await d.release();
+    },
+  );
+
+  testWidgets(
+    'a motor request interrupts polling without reconnecting or sending a duplicate',
+    (tester) async {
+      final radio = FakeRadio();
+      final n = TestNotifications();
+      final vault = MemoryVault()..settings = '{"alerts":false}';
+      final d = Dashboard(radio: radio, notifications: n, vault: vault)
+        ..select = (_) async => null;
+      await d.start();
+      final pair = d.run(setup: fixtureOwner);
+      await tester.pump(const Duration(seconds: 5));
+      await pair;
+      expect(n.running, isFalse);
+      radio.peripheral.battery = 91;
+      final reads = radio.peripheral.readTransfers;
+      // Advance to the first in-flight read without depending on login timings.
+      await tester.pump(const Duration(seconds: 10));
+      for (var i = 0; i < 100 && radio.peripheral.readTransfers == reads; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+      expect(radio.peripheral.readTransfers, greaterThan(reads));
+      final lock = d.run(desired: true);
+      await d.run(desired: false);
+      await tester.pump(const Duration(seconds: 2));
+      await lock;
+      expect(d.error, isNull);
+      expect(d.data?.locked, isTrue);
+      expect(radio.scans, 1);
+      expect(radio.peripheral.writes, 1);
+      await tester.pump(const Duration(seconds: 16));
+      expect(d.data?.battery, 91);
+      expect(n.levels, isEmpty);
+      await d.release();
+    },
+  );
+
+  testWidgets(
+    'reconnect through the glass button returns to a verified motor state',
+    (tester) async {
+      final vault = MemoryVault()
+        ..saved = Profile('local-test-1234', fixtureOwner);
+      final radio = FakeRadio();
+      radio.peripheral.reject = true;
+      final d = Dashboard(vault: vault, radio: radio);
+      await tester.pumpWidget(ScooterApp(d));
+      await tester.pumpAndSettle();
+      expect(find.widgetWithText(GlassButton, 'Reconnect'), findsOneWidget);
+      radio.peripheral
+        ..reject = false
+        ..closed = false
+        ..pub.clear();
+      await tester.ensureVisible(find.text('Reconnect'));
+      await tester.tap(find.text('Reconnect'));
+      await tester.pumpAndSettle();
+      expect(d.error, isNull);
+      expect(find.widgetWithText(GlassButton, 'Lock motor'), findsOneWidget);
+      expect(radio.peripheral.writes, 0);
+      await d.release();
+    },
+  );
+
+  testWidgets('settings validate, save and restore range, controls and alert', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 820);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    final vault = MemoryVault();
+    final d = Dashboard(vault: vault);
+    await tester.pumpWidget(ScooterApp(d));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Try demo mode'));
+    await tester.pumpAndSettle();
+    expect(d.range, 19.1);
+    expect(
+      tester.widget<UnlockSlider>(find.byType(UnlockSlider)).glass,
+      isTrue,
+    );
+    await tester.tap(find.byTooltip('Settings'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), '0');
+    await tester.tap(find.text('Save settings'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('greater than zero'), findsOneWidget);
+    await tester.enterText(find.byType(TextField), '2,5');
+    await tester.tap(find.text('Glass controls'));
+    await tester.tap(find.text('90% charge alert'));
+    await tester.tap(find.text('Save settings'));
+    await tester.pumpAndSettle();
+    expect(d.range, closeTo(15.28, .001));
+    expect(d.data?.total, 624.1);
+    expect(
+      tester.widget<UnlockSlider>(find.byType(UnlockSlider)).glass,
+      isFalse,
+    );
+    final track = tester.getRect(find.byType(UnlockSlider));
+    await tester.dragFrom(
+      Offset(track.left + 32, track.center.dy),
+      Offset(track.width - 64, 0),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(GlassButton), findsNothing);
+    await tester.tap(find.text('Lock motor'));
+    await tester.pumpAndSettle();
+    expect(d.data?.locked, isTrue);
+    final restored = Dashboard(vault: vault);
+    await restored.start();
+    expect(restored.preferences.divider, 2.5);
+    expect(restored.preferences.glass, isFalse);
+    expect(restored.preferences.alerts, isFalse);
+  });
+}
