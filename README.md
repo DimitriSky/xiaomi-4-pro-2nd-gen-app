@@ -1,0 +1,91 @@
+# ScooterKey
+
+Standalone Flutter app (Android & iOS) for the **Xiaomi Electric Scooter 4 Pro (2nd Gen)** (`xiaomi.scooter.t2336`, MiBeacon Product ID `0x403D`). Check verified motor lock status, battery percentage, estimated range, and odometer, and lock or unlock your parked scooter directly over Bluetooth Low Energy — 100% offline after a one-time setup.
+
+<p>
+  <img src="docs/welcome.png" alt="Welcome screen" width="230">
+  <img src="docs/dashboard.png" alt="Scooter dashboard" width="230">
+  <img src="docs/setup.png" alt="Advanced key setup" width="230">
+</p>
+
+> **Disclaimer:** ScooterKey is an independent open-source client and is not affiliated with or endorsed by Xiaomi. Keep Xiaomi Home available as a backup and always use a physical lock when parking.
+
+---
+
+## Features
+
+- **Direct Offline Bluetooth LE Control:** Connects straight to your scooter over BLE using Xiaomi's `securitychip` ECDH P-256 + HKDF-SHA256 + AES-CCM MIoT SPEC protocol. No cloud round-trip and no Xiaomi Home shortcut required for daily use.
+- **Built-in Xiaomi Browser / QR Sign-In:** Confirm sign-in on Xiaomi's official page in your system browser (or scan the QR code from another signed-in device). ScooterKey never asks for your Xiaomi password, automatically discovers compatible `xiaomi.scooter.t2336` scooters across Xiaomi Cloud regions, fetches the owner BLE key, and wipes session tokens from memory immediately.
+- **Supports Both Xiaomi BLE Key Formats (`encrypt_type` 0 & 1):**
+  - `encrypt_type = 0`: Direct 32-byte LTMK (no scooter PIN required).
+  - `encrypt_type = 1`: Passcode-protected BLE key decrypted locally via `AES-128-CBC-NoPadding(key = MD5(PIN))`.
+- **Multi-Scooter Safety:** Passively matches your scooter's saved peripheral identifier or MiBeacon `0xFE95` hardware MAC address and never attempts trial-and-error authentication against nearby third-party scooters.
+- **Motor Actuation Safeguards:** Reads live lock state first, skips redundant writes, checks `IS_RIDING == 0` (parked/idle), requires app foreground presence, writes once without automatic retries on timeout, and confirms the new state via readback.
+- **Quick Access & Demo Mode:** Includes an interactive **Try demo mode** (simulated telemetry, zero BLE traffic) plus an Android Quick Settings tile and home-screen widget that open the dashboard without actuating the motor directly.
+
+---
+
+## One-Time Setup
+
+1. Open **ScooterKey** and tap **Sign in with Xiaomi** → **Continue in browser**.
+2. Confirm sign-in on Xiaomi's page in your browser. ScooterKey returns automatically and lists your compatible **Xiaomi Electric Scooter 4 Pro (2nd Gen)**.
+3. **If your scooter shows `No passcode` (`encrypt_type = 0`):** no PIN is needed.
+   **If your scooter shows `Passcode required` (`encrypt_type = 1`):** enter your numeric Xiaomi Home scooter passcode (`Scooter PIN`).
+   - *Tip:* If Xiaomi Cloud reports `Passcode required` (`encrypt_type = 1`) and you do not recall the PIN, open **Xiaomi Home** while connected to the scooter → **`⋯` → Additional settings → Security settings → Passcode**, set a new 6-digit passcode so Xiaomi Cloud re-encrypts the BLE key with a PIN you know, close Xiaomi Home completely, and tap **Continue in browser** once in ScooterKey to fetch the updated key.
+4. Stand next to your powered-on, parked scooter with **Xiaomi Home closed** (the scooter accepts only one active BLE connection at a time) and tap **Verify & connect**.
+5. Initial verification is **read-only**: it authenticates over BLE, reads the current lock status and telemetry without moving the lock, and stores the verified profile in hardware-backed storage (**Android Keystore** / **iOS Keychain**).
+6. Every subsequent launch connects directly over Bluetooth offline.
+
+### Alternative Setup Options
+
+- **Import Owner Key Data:** Paste an owner `askbluetoothkey` JSON payload (containing `key` and explicit `encrypt_type` `0` or `1`) or a `scooter.env` export on the **Sign in with Xiaomi** screen.
+- **Advanced Setup:** Manually enter a 64-character hexadecimal BLE key, choose **No passcode (type 0)** or **With passcode (type 1)**, and optionally specify your scooter's Bluetooth MAC (`AA:BB:CC:DD:EE:FF`).
+
+---
+
+## Privacy & Security
+
+- **Local Hardware-Backed Vault:** Credentials and scooter identifiers are stored exclusively on-device via `flutter_secure_storage` (Android Keystore / iOS Keychain).
+- **Zero Secret Logging:** Tokens, cookies, BLE keys, PINs, and raw identifiers are redacted from `toString()` representations and never written to logs or analytics.
+- **Screen Protection:** `FLAG_SECURE` is enabled on Android to prevent task-switcher and screenshot leakage.
+- **Scoped Permissions:** Android 12+ requests only `BLUETOOTH_SCAN` (`neverForLocation`) and `BLUETOOTH_CONNECT` — no location permissions are requested on modern Android releases.
+
+---
+
+## Project Structure
+
+- `lib/protocol.dart` — `OwnerKey` (`KeyFormat.plain` / `KeyFormat.pinEncrypted`), ECDH P-256 + HKDF-SHA256 + AES-CCM login handshake, framed MIoT SPEC channel transport, transaction ID matching, unsolicited push filtering, and bounded read retries.
+- `lib/bluetooth.dart` — BLE permission handling, MiBeacon `0x403D` + embedded MAC discovery, Android MTU negotiation, and serialized GATT notification/write queue.
+- `lib/xiaomi_auth.dart` — System-browser / QR long-polling Xiaomi sign-in, RC4-signed regional device and `/share/askbluetoothkey` lookup, and strict owner JSON / `.env` parser.
+- `lib/scooter.dart` — Backward-compatible secure vault, 20-second foreground session reuse, and parked-motor safety checks.
+- `lib/main.dart` & `lib/art.dart` — Dark-and-lime Material 3 UI, Xiaomi onboarding, scooter selector, advanced setup, demo mode, and custom vector artwork.
+- `android/` & `ios/` — Native platform runners, Android Quick Settings `TileService`, home-screen `AppWidgetProvider`, and ephemeral Android 14+ `dataSync` sign-in keep-alive service.
+
+---
+
+## Build & Test
+
+Requires the Flutter SDK, Android SDK (for Android builds), and Xcode on macOS (for physical iOS device builds). Physical BLE hardware is required for live scooter communication.
+
+```sh
+flutter pub get
+dart format lib test
+flutter analyze
+flutter test
+```
+
+Build release packages:
+
+```sh
+# Android release APK
+flutter build apk --release
+
+# iOS physical-device release bundle (configure your own signing team in Xcode before deploying)
+flutter build ios --release --no-codesign
+```
+
+---
+
+## Attribution
+
+Protocol interoperability test vectors and MIoT SPEC framing documentation are adapted from [mehesbalazs/xiaomi-scooter-4-pro-2](https://github.com/mehesbalazs/xiaomi-scooter-4-pro-2) under the [MIT License](docs/REFERENCE-LICENSE.txt).

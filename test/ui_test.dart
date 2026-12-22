@@ -1,0 +1,255 @@
+import 'dart:async';
+import 'dart:io';
+import 'dart:ui' as ui;
+
+import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:scooter_key/main.dart';
+import 'package:scooter_key/protocol.dart';
+import 'package:scooter_key/scooter.dart';
+import 'package:scooter_key/xiaomi_auth.dart';
+
+import 'session_test.dart' show FakeRadio, MemoryVault, Peripheral;
+
+class EmptyVault extends Vault {
+  @override
+  Future<Profile?> read() async => null;
+}
+
+class FakeXiaomiDriver implements XiaomiSignInDriver {
+  FakeXiaomiDriver({
+    this.result = const [],
+    this.error,
+    this.waitForever = false,
+  });
+
+  final List<OwnedScooter> result;
+  final XiaomiAuthException? error;
+  final bool waitForever;
+  Completer<List<OwnedScooter>>? _pending;
+
+  @override
+  Future<List<OwnedScooter>> signInWithBrowser({
+    void Function(QrLoginSession)? onSessionReady,
+    void Function(String)? onStage,
+    Duration? timeout,
+  }) async {
+    if (waitForever) {
+      _pending = Completer<List<OwnedScooter>>();
+      return _pending!.future;
+    }
+    if (error != null) throw error!;
+    return result;
+  }
+
+  @override
+  Future<void> cancel() async {
+    if (_pending != null && !_pending!.isCompleted) {
+      _pending!.completeError(
+        const XiaomiAuthException(
+          XiaomiAuthErrorKind.cancelled,
+          'Xiaomi sign-in was cancelled.',
+        ),
+      );
+    }
+  }
+}
+
+void main() {
+  final preview = Platform.environment['SCOOTER_PREVIEW'];
+  if (preview != null) {
+    setUpAll(() async {
+      for (final font in ['Roboto', 'MaterialIcons']) {
+        final path = font == 'Roboto'
+            ? 'engine/src/flutter/txt/third_party/fonts/Roboto-Regular.ttf'
+            : 'bin/cache/artifacts/material_fonts/MaterialIcons-Regular.otf';
+        final file = File('${Platform.environment["FLUTTER_ROOT"]}/$path');
+        if (file.existsSync()) {
+          await (FontLoader(font)..addFont(
+                Future.value(ByteData.sublistView(file.readAsBytesSync())),
+              ))
+              .load();
+        }
+      }
+    });
+  }
+
+  for (final size in [
+    const Size(390, 820),
+    const Size(320, 568),
+    const Size(780, 390),
+  ]) {
+    testWidgets('preview, Xiaomi sign-in and advanced setup on $size', (
+      tester,
+    ) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = size;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final d = Dashboard(vault: EmptyVault());
+      final key = GlobalKey();
+      await tester.pumpWidget(RepaintBoundary(key: key, child: ScooterApp(d)));
+      await tester.pumpAndSettle();
+      Future<void> capture(String name) async {
+        if (preview == null || size.width != 390) return;
+        await tester.runAsync(() async {
+          final image =
+              await (key.currentContext!.findRenderObject()
+                      as RenderRepaintBoundary)
+                  .toImage();
+          final png = await image.toByteData(format: ui.ImageByteFormat.png);
+          await File('$preview/$name.png')
+              .writeAsBytes(png!.buffer.asUint8List());
+          image.dispose();
+        });
+      }
+
+      Future<void> tap(String text) async {
+        await tester.ensureVisible(find.text(text));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(text));
+        await tester.pumpAndSettle();
+      }
+
+      expect(find.text('Sign in with Xiaomi'), findsOneWidget);
+      expect(find.text('Advanced setup'), findsOneWidget);
+      await capture('welcome');
+      await tap('Try demo mode');
+      expect(find.text('Locked'), findsOneWidget);
+      await capture('dashboard');
+      await tap('Unlock motor');
+      expect(find.text('Unlocked'), findsOneWidget);
+      await tap('Lock motor');
+      expect(d.data!.locked, true);
+      await tap('Exit demo');
+      expect(d.data, isNull);
+      await tap('Advanced setup');
+      await capture('setup');
+      await tap('Verify & connect');
+      expect(find.textContaining('Check your 64-character'), findsOneWidget);
+      expect(d.device, isNull);
+    });
+  }
+
+  testWidgets(
+    'Xiaomi browser flow selects scooter, skips PIN for encrypt_type 0 and connects over BLE on compact 320x568 screen',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(320, 568);
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final plainKeyHex = 'cd' * 32;
+      final peripheral = Peripheral(owner: OwnerKey.plain(plainKeyHex));
+      final radio = FakeRadio(peripheral: peripheral);
+      final vault = MemoryVault();
+      final d = Dashboard(radio: radio, vault: vault);
+      final driver = FakeXiaomiDriver(
+        result: [
+          OwnedScooter(
+            did: '101',
+            name: 'City 4 Pro',
+            mac: '2C:19:5C:AA:BB:01',
+            keyHex: plainKeyHex,
+            keyFormat: KeyFormat.plain,
+          ),
+          OwnedScooter(
+            did: '102',
+            name: 'Protected 4 Pro',
+            mac: '2C:19:5C:AA:BB:02',
+            keyHex: 'aa' * 32,
+            keyFormat: KeyFormat.pinEncrypted,
+          ),
+        ],
+      );
+
+      await tester.pumpWidget(ScooterApp(d, authDriver: driver));
+      await tester.pumpAndSettle();
+
+      await tester.ensureVisible(find.text('Sign in with Xiaomi'));
+      await tester.tap(find.text('Sign in with Xiaomi'));
+      await tester.pumpAndSettle();
+
+      await tester.ensureVisible(find.text('Continue in browser'));
+      await tester.tap(find.text('Continue in browser'));
+      await tester.pumpAndSettle();
+
+      // Both compatible scooters are listed; first is type 0 (no PIN field).
+      expect(find.text('City 4 Pro'), findsOneWidget);
+      expect(find.text('Protected 4 Pro'), findsOneWidget);
+      expect(find.text('Scooter PIN'), findsNothing);
+
+      // Selecting the type 1 scooter reveals the PIN field; switching back hides it.
+      await tester.ensureVisible(find.text('Protected 4 Pro'));
+      await tester.tap(find.text('Protected 4 Pro'));
+      await tester.pumpAndSettle();
+      expect(find.text('Scooter PIN'), findsOneWidget);
+
+      await tester.ensureVisible(find.text('City 4 Pro'));
+      await tester.tap(find.text('City 4 Pro'));
+      await tester.pumpAndSettle();
+      expect(find.text('Scooter PIN'), findsNothing);
+
+      await tester.ensureVisible(find.text('Verify & connect'));
+      await tester.tap(find.text('Verify & connect'));
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pumpAndSettle();
+
+      expect(d.paired, true);
+      expect(d.scooterName, 'City 4 Pro');
+      expect(vault.saved?.key.format, KeyFormat.plain);
+      expect(vault.saved?.mac, '2C:19:5C:AA:BB:01');
+      expect(find.text('Unlocked'), findsOneWidget);
+      await d.release();
+    },
+  );
+
+  testWidgets(
+    'Xiaomi browser cancellation and JSON owner import work cleanly',
+    (tester) async {
+      final plainKeyHex = 'ef' * 32;
+      final peripheral = Peripheral(owner: OwnerKey.plain(plainKeyHex));
+      final radio = FakeRadio(peripheral: peripheral);
+      final vault = MemoryVault();
+      final d = Dashboard(radio: radio, vault: vault);
+      final driver = FakeXiaomiDriver(waitForever: true);
+
+      await tester.pumpWidget(ScooterApp(d, authDriver: driver));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Sign in with Xiaomi'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Continue in browser'));
+      await tester.pump();
+      expect(find.text('Cancel sign-in'), findsOneWidget);
+
+      await tester.tap(find.text('Cancel sign-in'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('cancelled'), findsOneWidget);
+
+      await tester.enterText(
+        find.widgetWithText(TextField, 'Owner key JSON or .env'),
+        '{"key":"$plainKeyHex","encrypt_type":0,"name":"Imported 4 Pro"}',
+      );
+      await tester.ensureVisible(find.text('Load scooter data'));
+      await tester.tap(find.text('Load scooter data'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Imported 4 Pro'), findsOneWidget);
+      await tester.ensureVisible(find.text('Verify & connect'));
+      await tester.tap(find.text('Verify & connect'));
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pumpAndSettle();
+
+      expect(d.paired, true);
+      expect(d.scooterName, 'Imported 4 Pro');
+      expect(vault.saved?.key.format, KeyFormat.plain);
+      await d.release();
+    },
+  );
+}

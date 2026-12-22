@@ -1,0 +1,437 @@
+import 'dart:async';
+import 'dart:collection';
+import 'dart:io';
+
+import 'package:device_info_plus/device_info_plus.dart';
+import 'package:flutter_reactive_ble/flutter_reactive_ble.dart';
+import 'package:permission_handler/permission_handler.dart';
+
+import 'protocol.dart';
+
+const scooterProductId = 0x403d;
+final _service = Uuid.parse('fe95').expanded;
+final _versionCharUuid = Uuid([0, 0x04]).expanded;
+
+bool matchesModel(Map<Uuid, List<int>> data) => data.entries.any(
+  (e) =>
+      e.key.expanded == _service &&
+      e.value.length >= 4 &&
+      word(e.value, 2) == scooterProductId,
+);
+
+/// Normalizes a 6-byte Bluetooth MAC address (`AA:BB:CC:DD:EE:FF` or 12 hex
+/// digits) to uppercase colon-separated form. Returns `null` if [raw] is not a
+/// valid MAC (for example an iOS CoreBluetooth UUID).
+String? normalizeMac(String? raw) {
+  if (raw == null) return null;
+  final stripped = raw.trim().replaceAll(RegExp(r'[:\-\s]'), '');
+  if (!RegExp(r'^[0-9a-fA-F]{12}$').hasMatch(stripped)) return null;
+  final up = stripped.toUpperCase();
+  return [for (var i = 0; i < 12; i += 2) up.substring(i, i + 2)].join(':');
+}
+
+/// Extracts the scooter's hardware BLE MAC from MiBeacon `FE95` service data
+/// when the `MAC_INCLUDE` bit (`0x0010`) is set. Works identically on Android
+/// and iOS (where CoreBluetooth hides peripheral MACs at the OS API layer).
+String? extractMiBeaconMac(Map<Uuid, List<int>> data) {
+  for (final e in data.entries) {
+    if (e.key.expanded != _service) continue;
+    final sd = e.value;
+    if (sd.length < 11 || word(sd, 2) != scooterProductId) continue;
+    final frameCtrl = word(sd, 0);
+    if ((frameCtrl & 0x0010) == 0) continue;
+    return [
+      for (var i = 10; i >= 5; i--)
+        sd[i].toRadixString(16).padLeft(2, '0').toUpperCase(),
+    ].join(':');
+  }
+  return null;
+}
+
+String maskIdentifier(String value) {
+  final mac = normalizeMac(value);
+  if (mac != null) {
+    return '••:••:••:${mac.substring(9)}';
+  }
+  final clean = value.trim();
+  if (clean.length <= 6) return clean;
+  return '…${clean.substring(clean.length - 6)}';
+}
+
+class DiscoveredScooter {
+  final String id;
+  final String? mac;
+  final String name;
+  final int rssi;
+
+  const DiscoveredScooter({
+    required this.id,
+    this.mac,
+    this.name = '',
+    this.rssi = -100,
+  });
+
+  String get displayTitle => mac != null
+      ? '4 Pro (2nd Gen) · ${maskIdentifier(mac!)}'
+      : '4 Pro (2nd Gen) · ${maskIdentifier(id)}';
+
+  String get signalLabel {
+    if (rssi >= -60) return 'Strong signal ($rssi dBm)';
+    if (rssi >= -78) return 'Nearby ($rssi dBm)';
+    return 'Weak signal ($rssi dBm)';
+  }
+}
+
+class Radio {
+  late final FlutterReactiveBle _ble = FlutterReactiveBle();
+  bool _legacy = false;
+  String? targetMac;
+  DiscoveredScooter? lastDiscovered;
+  Future<String?> Function(List<DiscoveredScooter>)? selectDiscovered;
+
+  Future<void> _prepare() async {
+    if (Platform.isAndroid) {
+      _legacy = (await DeviceInfoPlugin().androidInfo).version.sdkInt < 31;
+      final permissions = _legacy
+          ? [Permission.locationWhenInUse]
+          : [Permission.bluetoothScan, Permission.bluetoothConnect];
+      final status = await permissions.request();
+      if (permissions.any((p) => status[p]?.isGranted != true)) {
+        throw Trouble(
+          _legacy
+              ? 'Allow Location in Settings for Bluetooth scans on this Android version.'
+              : 'Allow Nearby devices in Settings and try again.',
+        );
+      }
+    }
+    final status = await _ble.statusStream
+        .firstWhere((s) => s != BleStatus.unknown)
+        .timeout(const Duration(seconds: 30));
+    switch (status) {
+      case BleStatus.ready:
+        return;
+      case BleStatus.locationServicesDisabled:
+        if (!_legacy) return;
+        throw const Trouble(
+          'Turn on Location for Bluetooth discovery on this Android version.',
+        );
+      case BleStatus.unauthorized:
+        throw const Trouble(
+          'Allow Bluetooth access in Settings and try again.',
+        );
+      case BleStatus.poweredOff:
+        throw const Trouble('Turn on Bluetooth and try again.');
+      default:
+        throw const Trouble('Bluetooth LE is unavailable.');
+    }
+  }
+
+  /// Discovers compatible `0x403d` scooters without connecting or attempting
+  /// authentication on foreign devices.
+  Future<DiscoveredScooter> findScooter({
+    String? expectedId,
+    String? expectedMac,
+    required Future<String?> Function(List<DiscoveredScooter>) selectScooter,
+  }) async {
+    await _prepare();
+    final targetId = (expectedId != null && expectedId.isNotEmpty)
+        ? expectedId
+        : null;
+    final targetMac = normalizeMac(expectedMac) ?? normalizeMac(targetId);
+    final hasTarget = targetId != null || targetMac != null;
+
+    final found = <String, DiscoveredScooter>{};
+    final finished = Completer<void>();
+    Timer? grace;
+    final sub = _ble
+        .scanForDevices(
+          withServices: const [],
+          scanMode: ScanMode.lowLatency,
+          requireLocationServicesEnabled: _legacy,
+        )
+        .listen(
+          (d) {
+            if (finished.isCompleted || !matchesModel(d.serviceData)) {
+              return;
+            }
+            final beaconMac =
+                extractMiBeaconMac(d.serviceData) ?? normalizeMac(d.id);
+            if (hasTarget) {
+              final idMatches = targetId != null && d.id == targetId;
+              final macMatches =
+                  targetMac != null &&
+                  beaconMac != null &&
+                  beaconMac == targetMac;
+              if (!idMatches && !macMatches) return;
+            }
+            final prev = found[d.id];
+            found[d.id] = DiscoveredScooter(
+              id: d.id,
+              mac: beaconMac ?? prev?.mac,
+              name: d.name.isNotEmpty ? d.name : (prev?.name ?? ''),
+              rssi: prev == null
+                  ? d.rssi
+                  : (d.rssi > prev.rssi ? d.rssi : prev.rssi),
+            );
+            if (hasTarget) {
+              finished.complete();
+            } else {
+              grace ??= Timer(const Duration(milliseconds: 2200), () {
+                if (!finished.isCompleted) finished.complete();
+              });
+            }
+          },
+          onError: (Object _) {
+            if (!finished.isCompleted) {
+              finished.completeError(
+                const Trouble(
+                  'Scan failed. Check Bluetooth access or wait a moment before retrying.',
+                ),
+              );
+            }
+          },
+        );
+    try {
+      await finished.future.timeout(
+        const Duration(seconds: 12),
+        onTimeout: () {},
+      );
+    } finally {
+      grace?.cancel();
+      await sub.cancel();
+    }
+    if (found.isEmpty) {
+      throw const Trouble(
+        'Scooter not found. Power it on, close Xiaomi Home and move closer.',
+      );
+    }
+    if (found.length == 1) return found.values.single;
+    final ordered = found.values.toList()
+      ..sort((a, b) => b.rssi.compareTo(a.rssi));
+    final selectedId = await selectScooter(ordered);
+    final chosen = selectedId == null ? null : found[selectedId];
+    if (chosen == null) throw const Trouble('No scooter selected.');
+    return chosen;
+  }
+
+  Future<String> find(
+    String? expected,
+    Future<String?> Function(List<String>) select,
+  ) async {
+    final chosen = await findScooter(
+      expectedId: expected,
+      expectedMac: targetMac,
+      selectScooter:
+          selectDiscovered ??
+          (candidates) => select([for (final c in candidates) c.id]),
+    );
+    lastDiscovered = chosen;
+    return chosen.id;
+  }
+
+  Future<Link> connect(String id) async {
+    final link = _Gatt();
+    try {
+      await link.open(_ble, id);
+      return link;
+    } catch (_) {
+      await link.close();
+      rethrow;
+    }
+  }
+}
+
+typedef _Packet = ({int source, List<int> data});
+
+class _Gatt implements Link {
+  final _chars = <int, Characteristic>{};
+  final _queues = <int, Queue<_Packet>>{};
+  final _subs = <StreamSubscription<List<int>>>[];
+  StreamSubscription<ConnectionStateUpdate>? _connection;
+  Future<void> _writeQueue = Future<void>.value();
+  bool _offline = false;
+  Completer<void>? _waiting;
+  int _ackChannel = Session.rx;
+  static const _lost = Trouble('Connection lost. Move closer and refresh.');
+
+  void _wake() {
+    _waiting?.complete();
+    _waiting = null;
+  }
+
+  void _disconnect() {
+    _offline = true;
+    _wake();
+  }
+
+  Future<void> open(FlutterReactiveBle ble, String id) async {
+    final connected = Completer<void>();
+    void lost() {
+      _disconnect();
+      if (!connected.isCompleted) connected.completeError(_lost);
+    }
+
+    _connection = ble
+        .connectToDevice(id: id, connectionTimeout: const Duration(seconds: 8))
+        .listen(
+          (s) {
+            if (s.connectionState == DeviceConnectionState.connected &&
+                !connected.isCompleted) {
+              connected.complete();
+            }
+            if (s.connectionState == DeviceConnectionState.disconnected) lost();
+          },
+          onError: (Object _) => lost(),
+          onDone: lost,
+        );
+    await connected.future.timeout(const Duration(seconds: 10));
+    if (Platform.isAndroid) {
+      try {
+        await ble
+            .requestMtu(deviceId: id, mtu: 247)
+            .timeout(const Duration(seconds: 4));
+      } catch (_) {
+        /* Fallback to default ATT MTU; protocol frames remain compatible. */
+      }
+    }
+    await ble.discoverAllServices(id).timeout(const Duration(seconds: 8));
+    final services = await ble
+        .getDiscoveredServices(id)
+        .timeout(const Duration(seconds: 6));
+    Characteristic? versionChar;
+    for (final service in services.where((s) => s.id.expanded == _service)) {
+      for (final c in service.characteristics) {
+        if (c.id.expanded == _versionCharUuid && c.isReadable) {
+          versionChar = c;
+        }
+        for (final ch in [
+          Session.control,
+          Session.login,
+          Session.tx,
+          Session.rx,
+          Session.mcu,
+        ]) {
+          if (c.id.expanded != Uuid([0, ch]).expanded) continue;
+          _chars[ch] = c;
+        }
+      }
+    }
+    require(_chars.length == 5);
+
+    // Subscribe sequentially so Android GATT CCCD descriptor writes enter the
+    // native operation queue in deterministic order without overlapping.
+    for (final ch in [
+      Session.control,
+      Session.login,
+      Session.tx,
+      Session.rx,
+      Session.mcu,
+    ]) {
+      final c = _chars[ch]!;
+      if (!c.isNotifiable && !c.isIndicatable) continue;
+      _subs.add(
+        c.subscribe().listen((data) {
+          if (_offline) return;
+          // Both SPEC characteristics may carry replies. ACK on the source.
+          final key = ch == Session.tx ? Session.rx : ch;
+          final queue = _queues.putIfAbsent(key, Queue.new);
+          if (queue.length >= 64) {
+            _disconnect();
+            return;
+          }
+          queue.add((source: ch, data: data));
+          _wake();
+        }, onError: (Object _) => _disconnect()),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 25));
+      if (_offline) throw _lost;
+    }
+
+    // Performing a read on the unauthenticated FE95 version characteristic
+    // acts as a FIFO barrier behind all queued CCCD descriptor writes on
+    // Android/RxAndroidBle, ensuring notifications are ready before 0xA4.
+    if (versionChar != null) {
+      try {
+        await versionChar.read().timeout(const Duration(seconds: 3));
+      } catch (_) {
+        /* Some firmware revisions omit or restrict 0x0004; settle delay covers it. */
+      }
+    }
+    await Future<void>.delayed(const Duration(milliseconds: 400));
+    if (_offline) throw _lost;
+  }
+
+  @override
+  Future<void> send(int channel, List<int> frame) {
+    if (_offline) return Future<void>.error(_lost);
+    final c = _chars[channel == Session.rx ? _ackChannel : channel]!;
+    if (!c.isWritableWithoutResponse && !c.isWritableWithResponse) {
+      return Future<void>.error(
+        const Trouble('Unexpected reply. Check the scooter model and retry.'),
+      );
+    }
+    final completer = Completer<void>();
+    _writeQueue = _writeQueue.then((_) async {
+      if (_offline) {
+        completer.completeError(_lost);
+        return;
+      }
+      try {
+        await c
+            .write(frame, withResponse: !c.isWritableWithoutResponse)
+            .timeout(const Duration(seconds: 4));
+        completer.complete();
+      } catch (e, st) {
+        completer.completeError(e, st);
+      }
+    });
+    return completer.future;
+  }
+
+  @override
+  Future<List<int>> receive(int channel, Duration timeout) async {
+    final timer = Stopwatch()..start();
+    while (!_offline) {
+      final queue = _queues[channel];
+      if (queue != null && queue.isNotEmpty) {
+        final packet = queue.removeFirst();
+        if (channel == Session.rx) _ackChannel = packet.source;
+        return packet.data;
+      }
+      final remaining = timeout - timer.elapsed;
+      if (remaining <= Duration.zero) {
+        throw TimeoutException('Timed out waiting on BLE channel');
+      }
+      final wait = _waiting = Completer<void>();
+      try {
+        await wait.future.timeout(remaining);
+      } finally {
+        if (identical(_waiting, wait)) _waiting = null;
+      }
+    }
+    throw _lost;
+  }
+
+  @override
+  void drain(int channel) => _queues[channel]?.clear();
+
+  @override
+  Future<void> close() async {
+    _disconnect();
+    Future<void> cancel(StreamSubscription<dynamic> s) async {
+      try {
+        await s.cancel().timeout(const Duration(seconds: 2));
+      } catch (_) {
+        /* best-effort cleanup on link loss */
+      }
+    }
+
+    await Future.wait(_subs.map(cancel));
+    _subs.clear();
+    if (_connection != null) {
+      await cancel(_connection!);
+      _connection = null;
+    }
+    _queues.clear();
+  }
+}
