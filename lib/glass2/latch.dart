@@ -385,6 +385,8 @@ class LatchState extends State<Latch> with TickerProviderStateMixin {
                 pose.power,
                 flash,
                 0,
+                // The large Lock button counts as wide until it has shrunk.
+                wide ? 1 : spread,
               ],
             ),
           ),
@@ -854,6 +856,7 @@ class _ChoiceState<T> extends State<Choice<T>> {
                     pose.lamp.dy,
                     pose.power,
                     0,
+                    1,
                     1,
                   ],
                 ),

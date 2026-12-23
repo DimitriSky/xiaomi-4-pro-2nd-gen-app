@@ -17,6 +17,7 @@ uniform vec2 touch;
 uniform float power;
 uniform float flash;
 uniform float reading; // 1 when the lens magnifies the text under its middle
+uniform float reach;   // where the light stops: 0 under the middle of the lens, 1 at its edge
 uniform sampler2D label;
 out vec4 fragColor;
 
@@ -26,16 +27,20 @@ float mark(vec2 p) { vec2 u = p / size; return (u.x < 0. || u.x > 1. || u.y < 0.
 // Light held by the channel at a point. Shared by the bed and the lens.
 vec3 held(vec2 p) {
   float x = origin < .5 ? p.x : size.x - p.x;
-  // The light fills the whole lens and ends along its rounded leading edge.
-  float r = lens.w * .5, dy = min(abs(p.y - lens.y), r);
-  float nose = (origin < .5 ? lens.x : size.x - lens.x) + lens.z * .5 - r;
-  float head = nose + sqrt(max(r * r - dy * dy, 0.));
   float y = (p.y - size.y * .5) / (size.y * .5);
+  // A round lens looks best half lit, with the light meeting its middle.
+  float mid = origin < .5 ? lens.x : size.x - lens.x;
+  float middle = clamp(x / max(mid, 1.), 0., 1.);
+  middle = smoothstep(14., -14., x - mid) * mix(.10, 1., middle * middle);
+  // A wide lens is filled to its rounded leading edge.
+  float r = lens.w * .5, dy = min(abs(p.y - lens.y), r);
+  float nose = mid + lens.z * .5 - r;
+  float head = nose + sqrt(max(r * r - dy * dy, 0.));
   float along = clamp(x / max(nose + r - lens.z * .75, r), 0., 1.);
   float loose = pow(dy / r, 6.) * 34.;
   float inside = 1. - smoothstep(-8. - loose, 2. + loose * .3, x - head);
   float tube = .34 + .66 * exp(-y * y * 3.2);
-  vec3 c = from * inside * trail * mix(.10, 1., along * along) * tube;
+  vec3 c = from * mix(middle, inside * mix(.10, 1., along * along), reach) * trail * tube;
   if (phase >= 0.) {
     float at = mix(-.25, 1.25, phase) * size.x;
     float d = (p.x + y * 9. - at) / (size.x * .13);
@@ -98,8 +103,8 @@ void main() {
     vec3 under = held(src);
     // Strong light keeps its colour, and the padlock keeps a calm backdrop.
     float peak = max(under.r, max(under.g, under.b));
-    under /= 1. + 1.2 * (1. - day) * max(peak - .30, 0.);
-    under *= 1. - .42 * (1. - reading) * (1. - day) * smoothstep(.30, .75, peak) * exp(-dot(q, q) / (b.y * b.y * .45));
+    under /= 1. + 1.2 * reach * (1. - day) * max(peak - .30, 0.);
+    under *= 1. - .42 * reach * (1. - reading) * (1. - day) * smoothstep(.30, .75, peak) * exp(-dot(q, q) / (b.y * b.y * .45));
     // Letters shatter and fold back around the shoulder. This is the signature
     // of the latch, not an artefact. The middle belongs to the padlock.
     vec3 letters = vec3(mark(src + split), mark(src), mark(src - split)) * mix(smoothstep(.52, .80, rr), 1.15, reading) * smoothstep(.97, .86, rr);
@@ -112,7 +117,7 @@ void main() {
     vec3 lc;
     if (day < .5) {
       lc = mix(vec3(.105, .135, .148), vec3(.030, .042, .048), smoothstep(-.9, .7, v.y));
-      lc += under * 1.05 + letters * .8;
+      lc += under * mix(1.25, 1.05, reach) + letters * .8;
       lc += vec3(.82, .93, .96) * (win * .34 + rim * (up * .95 + .16) + fres * up * .16);
       lc += mix(hint, from, step(.02, trail) * .6) * crescent * (.20 + .80 * glow + .5 * trail);
     } else {
@@ -123,7 +128,7 @@ void main() {
       vec3 bright = mix(vec3(.985, .995, 1.), vec3(.86, .895, .905), smoothstep(-.9, .9, v.y));
       float k = clamp(max(under.r, max(under.g, under.b)) * .75, 0., .8);
       float ahead = (origin < .5 ? q.x : -q.x) / b.x;
-      k *= mix(1., .42, smoothstep(-.35, .95, ahead));
+      k *= mix(1., .42, reach * smoothstep(-.35, .95, ahead));
       lit = k / .8;
       lc = mix(mix(glass, bright, lit), from, k) - letters * .75;
       lc += win * mix(.130, .42, lit) + rim * up * mix(.20, .40, lit);
