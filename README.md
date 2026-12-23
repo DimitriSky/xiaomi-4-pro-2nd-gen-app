@@ -123,10 +123,10 @@ flutter analyze
 flutter test
 ```
 
-Build release packages:
+Android release builds target ARM64 (`arm64-v8a`) by default. Debug and profile builds retain Flutter's standard architectures. The minimum Android version is unchanged.
 
 ```sh
-# Android release APK
+# Android ARM64 release APK
 flutter build apk --release
 
 # iOS physical-device release bundle (configure your own signing team in Xcode before deploying)

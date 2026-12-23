@@ -38,6 +38,24 @@ android {
     }
 }
 
+// Explicit ABI splits already select their own architectures. For ordinary
+// builds move Flutter's filters off defaultConfig, since Gradle merges them
+// with each build type instead of replacing them.
+if (!android.splits.abi.isEnable) {
+    val flutterAbis = android.defaultConfig.ndk.abiFilters.toSet()
+    android.defaultConfig.ndk.abiFilters.clear()
+    android.buildTypes.configureEach {
+        ndk.abiFilters.addAll(if (name == "release") setOf("arm64-v8a") else flutterAbis)
+    }
+
+    // Flutter assigns its AOT targets when it registers the variant tasks.
+    afterEvaluate {
+        tasks.withType<com.flutter.gradle.tasks.FlutterTask>().configureEach {
+            if (buildMode == "release") targetPlatformValues = listOf("android-arm64")
+        }
+    }
+}
+
 kotlin {
     compilerOptions {
         jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17
