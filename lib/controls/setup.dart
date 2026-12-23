@@ -7,7 +7,6 @@ import '../feedback.dart';
 import '../protocol.dart';
 import '../scooter.dart';
 import 'latch.dart';
-import 'look.dart';
 import 'slab.dart';
 
 /// Shared page frame for the key screens.
@@ -167,7 +166,12 @@ class KeyForm extends StatelessWidget {
               liveRegion: true,
               child: Text(
                 error!,
-                style: mona(14, weight: 480, height: 1.4, color: f.danger),
+                style: f.lettering(
+                  14,
+                  weight: 480,
+                  height: 1.4,
+                  color: f.danger,
+                ),
               ),
             ),
           ),
@@ -234,7 +238,7 @@ class _KeyCard extends StatelessWidget {
                         d.scooterName ?? 'Xiaomi 4 Pro (2nd Gen)',
                         maxLines: 3,
                         overflow: TextOverflow.ellipsis,
-                        style: mona(
+                        style: f.lettering(
                           21,
                           weight: 560,
                           width: 110,
@@ -254,7 +258,11 @@ class _KeyCard extends StatelessWidget {
                           Flexible(
                             child: Text(
                               'Saved on this phone',
-                              style: mona(13.5, weight: 540, color: f.text),
+                              style: f.lettering(
+                                13.5,
+                                weight: 540,
+                                color: f.text,
+                              ),
                             ),
                           ),
                         ],
@@ -264,7 +272,7 @@ class _KeyCard extends StatelessWidget {
                         fit: BoxFit.scaleDown,
                         child: Text(
                           maskIdentifier(d.scooterMac ?? d.device!),
-                          style: mona(
+                          style: f.lettering(
                             13.5,
                             weight: 440,
                             color: f.secondary,
@@ -305,11 +313,11 @@ class _FieldLabel extends StatelessWidget {
                   if (note != null)
                     TextSpan(
                       text: '  $note',
-                      style: mona(13, weight: 430, color: f.secondary),
+                      style: f.lettering(13, weight: 430, color: f.secondary),
                     ),
                 ],
               ),
-              style: mona(14, weight: 560, color: f.text),
+              style: f.lettering(14, weight: 560, color: f.text),
             ),
           ),
           ?end,
@@ -407,7 +415,7 @@ class _FieldState extends State<_Field> {
                   ? null
                   : Text(
                       '$n of ${widget.length}',
-                      style: mona(
+                      style: f.lettering(
                         13,
                         weight: 500,
                         tabular: true,
@@ -429,10 +437,15 @@ class _FieldState extends State<_Field> {
                 keyboardType: widget.keyboard,
                 textInputAction: widget.action,
                 inputFormatters: widget.formatters,
-                style: mona(16, weight: 480, color: f.text, tabular: true),
+                style: f.lettering(
+                  16,
+                  weight: 480,
+                  color: f.text,
+                  tabular: true,
+                ),
                 decoration: InputDecoration(
                   hintText: widget.hint,
-                  hintStyle: mona(15, weight: 420, color: f.secondary),
+                  hintStyle: f.lettering(15, weight: 420, color: f.secondary),
                   contentPadding: const EdgeInsets.fromLTRB(18, 17, 8, 17),
                   suffixIcon: !widget.secret && widget.onPaste == null
                       ? null
@@ -496,7 +509,11 @@ class _LinkRow extends StatelessWidget {
       leading: Icon(icon, size: 22, color: danger ? f.danger : f.secondary),
       title: Text(
         label,
-        style: mona(15.5, weight: 520, color: danger ? f.danger : f.text),
+        style: f.lettering(
+          15.5,
+          weight: 520,
+          color: danger ? f.danger : f.text,
+        ),
       ),
       trailing: Icon(trailing, size: 20, color: f.secondary),
       onTap: Tactile.button(onTap),

@@ -5,7 +5,6 @@ import 'package:flutter/material.dart';
 import '../appearance.dart';
 import '../glass_motion.dart';
 import 'latch.dart';
-import 'look.dart';
 import 'slab.dart';
 
 /// The gutters scroll with the options, leaving the full viewport touchable.
@@ -66,7 +65,12 @@ class ThemePicker extends StatelessWidget {
     final base = value.night ?? value;
     final night = base.variant(true) == base ? Finish.night2 : base;
     const gap = 10.0;
-    const cardWidth = 132.0;
+    // Keep the strip centred when all the cards fit at a slightly smaller
+    // size. On phones keep full-size cards and let the strip scroll.
+    final available =
+        MediaQuery.sizeOf(context).width - 40 - gap * (options.length - 1);
+    final fit = available / options.length;
+    final cardWidth = fit >= 120 ? math.min(132.0, fit) : 132.0;
     return Column(
       children: [
         ThemeStrip(
@@ -103,7 +107,7 @@ class ThemePicker extends StatelessWidget {
                               fit: BoxFit.scaleDown,
                               child: Text(
                                 name,
-                                style: mona(
+                                style: f.lettering(
                                   13.5,
                                   weight: option == value ? 620 : 480,
                                   color: option == value ? f.text : f.secondary,

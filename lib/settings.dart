@@ -10,7 +10,6 @@ import 'glass.dart';
 import 'glass_motion.dart';
 import 'controls/picker.dart';
 import 'controls/dashboard.dart';
-import 'controls/look.dart';
 import 'controls/options.dart';
 import 'readings.dart';
 import 'scooter.dart';
@@ -107,7 +106,12 @@ class _DashboardSettingsState extends State<DashboardSettings> {
     child: Text(
       text,
       style: context.finish.v2
-          ? mona(15, weight: 580, width: 112, color: context.finish.text)
+          ? context.finish.lettering(
+              15,
+              weight: 580,
+              width: 112,
+              color: context.finish.text,
+            )
           : TextStyle(
               color: context.finish.accent,
               fontSize: 16,
@@ -495,7 +499,9 @@ class _RangeStepper extends StatelessWidget {
                       fit: BoxFit.scaleDown,
                       child: DefaultTextStyle(
                         style: TextStyle(
-                          fontFamily: f.v2 ? 'Mona Sans' : 'Roboto',
+                          fontFamily:
+                              f.skin?.controlsFont ??
+                              (f.v2 ? 'Mona Sans' : 'Roboto'),
                           color: f.secondary,
                           fontSize: 14,
                         ),

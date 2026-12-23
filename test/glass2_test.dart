@@ -29,6 +29,7 @@ final preview = Platform.environment['SCOOTER_PREVIEW'];
 Future<void> loadFonts() async {
   final root = Platform.environment['FLUTTER_ROOT'];
   for (final (family, path) in [
+    ('Pocket', 'assets/fonts/Pocket.ttf'),
     ('Fredoka', 'assets/fonts/Fredoka.ttf'),
     ('Mona Sans', 'assets/fonts/MonaSans.ttf'),
     (

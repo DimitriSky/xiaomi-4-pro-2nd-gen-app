@@ -6,6 +6,7 @@ import 'controls/look.dart';
 import 'controls/skin.dart';
 import 'glass2/skin.dart';
 import 'instrument/skin.dart';
+import 'pocket/skin.dart';
 
 /// Registry and picker order. Names are persisted, never enum ordinals.
 /// Pair a day variant with its night entry to share one picker card.
@@ -19,6 +20,7 @@ enum Finish {
   ),
   instrument('Instrument', Icons.speed_rounded, InstrumentSkin()),
   clay('Clay', Icons.bubble_chart_rounded, ClaySkin()),
+  pocket('Pocket', Icons.videogame_asset_rounded, PocketSkin()),
   dark.legacy(
     'Dark glass',
     Icons.dark_mode_rounded,
@@ -232,10 +234,40 @@ enum Finish {
     );
   }
 
+  /// A fixed face can opt out of the weight and width axes used by Mona Sans.
+  TextStyle lettering(
+    double size, {
+    double weight = 500,
+    double width = 108,
+    double spacing = 0,
+    double? height,
+    Color? color,
+    bool tabular = false,
+  }) {
+    final family = skin?.controlsFont;
+    if (family == null) {
+      return mona(
+        size,
+        weight: weight,
+        width: width,
+        spacing: spacing,
+        height: height,
+        color: color,
+        tabular: tabular,
+      );
+    }
+    return TextStyle(
+      fontFamily: family,
+      fontSize: size,
+      height: height ?? 1.15,
+      color: color,
+    );
+  }
+
   /// Typography shared by finishes with latch controls.
   ThemeData _controls(ThemeData t) {
     TextStyle? face(TextStyle? s, double weight) => s?.merge(
-      mona(s.fontSize ?? 14, weight: weight, width: 104, color: s.color),
+      lettering(s.fontSize ?? 14, weight: weight, width: 104, color: s.color),
     );
     final type = t.textTheme;
     return t.copyWith(
@@ -253,16 +285,16 @@ enum Finish {
         headlineSmall: face(type.headlineSmall, 560),
       ),
       appBarTheme: t.appBarTheme.copyWith(
-        titleTextStyle: mona(21, weight: 560, width: 112, color: text),
+        titleTextStyle: lettering(21, weight: 560, width: 112, color: text),
       ),
       textButtonTheme: TextButtonThemeData(
         style: TextButton.styleFrom(
           foregroundColor: accent,
-          textStyle: mona(14, weight: 560),
+          textStyle: lettering(14, weight: 560),
         ),
       ),
       snackBarTheme: t.snackBarTheme.copyWith(
-        contentTextStyle: mona(14, color: base),
+        contentTextStyle: lettering(14, color: base),
       ),
     );
   }

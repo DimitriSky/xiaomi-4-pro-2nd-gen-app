@@ -76,6 +76,7 @@ abstract class Skin {
   double get headerPadding => 4;
   Widget? get headerDivider => null;
   double get metricsOffset => -10;
+  double get noteInset => 0;
   CustomPainter? footer(BuildContext context) => null;
 
   /// A finish can light the entire dashboard from the motor state, including
@@ -86,6 +87,10 @@ abstract class Skin {
   TextStyle? brandStyle(BuildContext context) => null;
   double get markSize => 30;
   Widget headerIcon(BuildContext context, IconData icon) => Icon(icon);
+  String? get controlsFont => null;
+  double get latchMargin => 20;
+  // Space before the slide instruction for a directional cue.
+  double get latchLead => 0;
   TextStyle? get latchStyle => null;
   CustomPainter? padlock(BuildContext context, double open) => null;
   Widget panel(

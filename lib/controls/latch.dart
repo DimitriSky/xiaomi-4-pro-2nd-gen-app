@@ -366,7 +366,7 @@ class LatchState extends State<Latch> with TickerProviderStateMixin {
             text: _shown,
             icon: null,
             area: Rect.fromLTRB(
-              left ? near : far,
+              left ? near + (wide || widget.busy ? 0 : f.skin!.latchLead) : far,
               0,
               size.width - (left ? far : near),
               size.height,
@@ -730,6 +730,9 @@ class _ChoiceState<T> extends State<Choice<T>> {
           ],
           MediaQuery.textScalerOf(context).clamp(maxScaleFactor: 1.5),
           fontSize: 15,
+          style: f.skin!.controlsFont == null
+              ? null
+              : f.lettering(16, color: Colors.white),
         );
         return GestureDetector(
           behavior: HitTestBehavior.opaque,

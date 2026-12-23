@@ -14,6 +14,7 @@ import 'package:scooter_key/glass2/stage.dart';
 import 'package:scooter_key/instrument/panel.dart';
 import 'package:scooter_key/instrument/parts.dart';
 import 'package:scooter_key/main.dart';
+import 'package:scooter_key/pocket/sprite.dart';
 import 'package:scooter_key/scooter.dart';
 import 'package:scooter_key/unlock_slider.dart';
 
@@ -68,6 +69,9 @@ void expectResources(Dashboard d, Finish finish) {
       d.assets!.images.keys,
       unorderedEquals(['iris', 'poppy', 'figures', 'grain']),
     );
+  } else if (finish == Finish.pocket) {
+    expect(d.assets, isA<PocketParts>());
+    expect(d.assets!.images.keys, ['scooter']);
   } else if (!finish.v2) {
     expect(d.assets, isNull);
     final plate = GlassPlate();
@@ -268,6 +272,7 @@ void main() {
     Finish.day2,
     Finish.instrument,
     Finish.clay,
+    Finish.pocket,
   ]) {
     testWidgets(
       '${finish.name} picker uses thumbnails and never loads another skin',

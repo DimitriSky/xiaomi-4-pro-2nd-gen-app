@@ -137,12 +137,12 @@ class _LatchDashboardState extends State<LatchDashboard> {
     );
   }
 
-  Widget _page(Widget child) => Center(
+  Widget _page(Widget child, {double margin = 20}) => Center(
     heightFactor: 1,
     child: ConstrainedBox(
       constraints: const BoxConstraints(maxWidth: 480),
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 20),
+        padding: EdgeInsets.symmetric(horizontal: margin),
         child: child,
       ),
     ),
@@ -184,6 +184,7 @@ class _LatchDashboardState extends State<LatchDashboard> {
               onUnlock: () => d.run(desired: false),
               onReconnect: d.reconnect,
             ),
+            margin: context.finish.skin!.latchMargin,
           ),
         ),
       ),
@@ -204,7 +205,8 @@ class _LatchDashboardState extends State<LatchDashboard> {
               ? '90% alert active'
               : 'Keep the app open for the 90% alert')
         : null;
-    final noteStyle = mona(
+    final noteInset = f.skin!.noteInset;
+    final noteStyle = context.finish.lettering(
       13,
       weight: d.chargeReached ? 650 : 450,
       color: d.chargeReached ? f.accent : f.secondary,
@@ -217,7 +219,7 @@ class _LatchDashboardState extends State<LatchDashboard> {
         text: TextSpan(text: note, style: noteStyle),
         textScaler: MediaQuery.textScalerOf(context),
         textDirection: Directionality.of(context),
-      )..layout(maxWidth: width);
+      )..layout(maxWidth: math.max(0, width - 2 * noteInset));
       below += math.max(30, text.height + 14);
       text.dispose();
     }
@@ -265,7 +267,7 @@ class _LatchDashboardState extends State<LatchDashboard> {
           Semantics(
             liveRegion: d.chargeReached,
             child: Padding(
-              padding: const EdgeInsets.only(top: 8),
+              padding: EdgeInsets.fromLTRB(noteInset, 8, noteInset, 0),
               child: Text(note, textAlign: TextAlign.center, style: noteStyle),
             ),
           ),
@@ -291,7 +293,7 @@ class _LatchDashboardState extends State<LatchDashboard> {
               children: [
                 Text(
                   'Your phone\nis the key.',
-                  style: mona(
+                  style: context.finish.lettering(
                     31,
                     weight: 480,
                     width: 110,
@@ -303,7 +305,7 @@ class _LatchDashboardState extends State<LatchDashboard> {
                 const SizedBox(height: 14),
                 Text(
                   d.busy ? d.progress! : 'Lock and unlock your parked scooter over Bluetooth. Set up once, then use it offline.',
-                  style: mona(
+                  style: context.finish.lettering(
                     14,
                     weight: 420,
                     height: 1.45,
@@ -366,7 +368,7 @@ class _Notice extends StatelessWidget {
         width: double.infinity,
         child: Text(
           text,
-          style: mona(
+          style: context.finish.lettering(
             14,
             weight: 480,
             height: 1.4,
@@ -413,7 +415,7 @@ class Metrics extends StatelessWidget {
                           fit: BoxFit.scaleDown,
                           child: Reading(
                             value,
-                            style: mona(
+                            style: context.finish.lettering(
                               18,
                               weight: 520,
                               width: 100,
@@ -426,7 +428,11 @@ class Metrics extends StatelessWidget {
                           fit: BoxFit.scaleDown,
                           child: Text(
                             unit,
-                            style: mona(12.5, weight: 440, color: f.secondary),
+                            style: context.finish.lettering(
+                              12.5,
+                              weight: 440,
+                              color: f.secondary,
+                            ),
                           ),
                         ),
                       ],

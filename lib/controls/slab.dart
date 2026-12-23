@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 
 import '../appearance.dart';
 import '../glass_motion.dart';
-import 'look.dart';
 
 /// The shared surface for cards and buttons. [lamp] is the light's position relative to
 /// the slab, in fractions of its width and in logical pixels vertically.
@@ -104,7 +103,7 @@ class SlabAction extends StatelessWidget {
             foregroundColor: f.text,
             disabledForegroundColor: f.secondary,
             overlayColor: Colors.transparent,
-            textStyle: mona(17, weight: 600),
+            textStyle: f.lettering(17, weight: 600),
           ),
         ),
       ),

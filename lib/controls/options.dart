@@ -3,7 +3,6 @@ import 'package:flutter/material.dart';
 import '../appearance.dart';
 import '../scooter.dart';
 import 'latch.dart';
-import 'look.dart';
 import 'mark.dart';
 import 'slab.dart';
 
@@ -79,7 +78,11 @@ class _LatchOptionsState extends State<LatchOptions> {
           Text(
             'Try it here. Your scooter stays as it is.',
             textAlign: TextAlign.center,
-            style: mona(13, weight: 440, color: context.finish.secondary),
+            style: context.finish.lettering(
+              13,
+              weight: 440,
+              color: context.finish.secondary,
+            ),
           ),
           const SizedBox(height: 14),
           Choice(
