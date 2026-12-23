@@ -1,82 +1,103 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-import 'glass2/look.dart';
+import 'controls/look.dart';
+import 'controls/skin.dart';
+import 'glass2/skin.dart';
+import 'instrument/skin.dart';
 
-/// The app surface and the optional motor controls are independent preferences.
+/// Registry and picker order. Names are persisted, never enum ordinals.
+/// Pair a day variant with its night entry to share one picker card.
 enum Finish {
-  night2('Glass v2', Icons.auto_awesome_rounded),
-  day2('Glass v2 day', Icons.wb_sunny_rounded),
-  dark('Dark glass', Icons.dark_mode_rounded),
-  light('Light glass', Icons.light_mode_rounded),
-  original('Original', Icons.layers_outlined),
-  instrument('Instrument', Icons.speed_rounded);
+  night2('Glass v2', Icons.auto_awesome_rounded, GlassSkin()),
+  day2(
+    'Glass v2 day',
+    Icons.wb_sunny_rounded,
+    GlassSkin(day: true),
+    night: night2,
+  ),
+  instrument('Instrument', Icons.speed_rounded, InstrumentSkin()),
+  dark.legacy(
+    'Dark glass',
+    Icons.dark_mode_rounded,
+    Palette(
+      base: Color(0xff101013),
+      surface: Color(0xff242427),
+      text: Color(0xfff4f1ec),
+      secondary: Color(0xffbab6b0),
+      accent: Color(0xffc6fa63),
+      rule: Color(0x20ffffff),
+    ),
+    card: 'Glass',
+  ),
+  light.legacy(
+    'Light glass',
+    Icons.light_mode_rounded,
+    Palette(
+      day: true,
+      base: Color(0xffe5e0d7),
+      surface: Color(0xfff7f4ee),
+      text: Color(0xff241f18),
+      secondary: Color(0xff60594f),
+      accent: Color(0xff38680c),
+      rule: Color(0x30605139),
+    ),
+    night: dark,
+  ),
+  original.legacy(
+    'Original',
+    Icons.layers_outlined,
+    Palette(
+      base: Color(0xff101412),
+      surface: Color(0xff1a201d),
+      text: Color(0xfff4f6f3),
+      secondary: Color(0xffa7b0a9),
+      accent: Color(0xffc6fa63),
+      rule: Color(0xff303933),
+    ),
+  );
 
-  const Finish(this.label, this.icon);
-  final String label;
+  const Finish(this.label, this.icon, Skin style, {this.night})
+    : skin = style,
+      _legacy = null,
+      card = label;
+  const Finish.legacy(
+    this.label,
+    this.icon,
+    Palette colors, {
+    this.night,
+    String? card,
+  }) : skin = null,
+       _legacy = colors,
+       card = card ?? label;
+
+  final String label, card;
   final IconData icon;
+  final Palette? _legacy;
+  Palette get colors => skin?.colors ?? _legacy!;
+  final Skin? skin;
+  final Finish? night;
+  String get thumbnail => 'assets/previews/$name.png';
+  static final cards = values
+      .where((f) => f.night == null)
+      .toList(growable: false);
+  static final legacyOptions = values
+      .where((f) => !f.v2 || f.night == null)
+      .toList(growable: false);
+  Finish variant(bool daylight) => daylight
+      ? values.firstWhere((f) => f.night == this, orElse: () => this)
+      : this;
   bool get glass => this != original;
-
-  /// Built from the Glass v2 components, in glass or in metal.
-  bool get v2 => this == night2 || this == day2 || steel;
-  bool get steel => this == instrument;
-  bool get day => this == light || this == day2 || steel;
-
-  /// Where the Glass v2 page ends, behind the latch.
-  Color get floor => steel
-      ? const Color(0xffc3c0ba)
-      : day
-      ? const Color(0xffd2dbdd)
-      : const Color(0xff0a1114);
-
-  Color get base => switch (this) {
-    instrument => const Color(0xffcac7c1),
-    night2 => const Color(0xff070c0e),
-    day2 => const Color(0xffe9eeed),
-    light => const Color(0xffe5e0d7),
-    dark => const Color(0xff101013),
-    original => const Color(0xff101412),
-  };
-  Color get surface => switch (this) {
-    instrument => const Color(0xffd8d5cf),
-    night2 => const Color(0xff141c1f),
-    day2 => const Color(0xfff6f9f8),
-    light => const Color(0xfff7f4ee),
-    dark => const Color(0xff242427),
-    original => const Color(0xff1a201d),
-  };
-  Color get text => switch (this) {
-    instrument => const Color(0xff161615),
-    night2 => const Color(0xffedf4f5),
-    day2 => const Color(0xff14211f),
-    light => const Color(0xff241f18),
-    dark => const Color(0xfff4f1ec),
-    original => const Color(0xfff4f6f3),
-  };
-  Color get secondary => switch (this) {
-    instrument => const Color(0xff403e39),
-    night2 => const Color(0xff93a5ab),
-    day2 => const Color(0xff4b5e63),
-    light => const Color(0xff60594f),
-    dark => const Color(0xffbab6b0),
-    original => const Color(0xffa7b0a9),
-  };
-  Color get accent => switch (this) {
-    instrument => const Color(0xff8a300a),
-    night2 => const Color(0xffffb27c),
-    day2 => const Color(0xffa93a0b),
-    light => const Color(0xff38680c),
-    _ => const Color(0xffc6fa63),
-  };
+  bool get v2 => skin != null;
+  bool get day => colors.day;
+  Color get floor => colors.floor;
+  Color get base => colors.base;
+  Color get surface => colors.surface;
+  Color get text => colors.text;
+  Color get secondary => colors.secondary;
+  Color get accent => colors.accent;
+  Color get rule => colors.rule;
   Color get blue => day ? const Color(0xff15568b) : const Color(0xffbcd6ff);
-  Color get rule => switch (this) {
-    instrument => const Color(0x38201d18),
-    night2 => const Color(0x1fb9d6df),
-    day2 => const Color(0x26304a52),
-    light => const Color(0x30605139),
-    dark => const Color(0x20ffffff),
-    original => const Color(0xff303933),
-  };
   Color get danger => day ? const Color(0xff952c0a) : const Color(0xffffc2a7);
   Color get errorFill =>
       day ? const Color(0xffffe5d7) : const Color(0xff3a2821);
@@ -90,7 +111,7 @@ enum Finish {
 
   ThemeData get theme => _themes.putIfAbsent(this, _build);
   static final _themes = <Finish, ThemeData>{};
-  ThemeData _build() => v2 ? _glass2(_material()) : _material();
+  ThemeData _build() => v2 ? _controls(_material()) : _material();
   ThemeData _material() {
     final brightness = day ? Brightness.light : Brightness.dark;
     final colors = ColorScheme.fromSeed(
@@ -209,8 +230,8 @@ enum Finish {
     );
   }
 
-  /// The same component theme, set in the Glass v2 typeface.
-  ThemeData _glass2(ThemeData t) {
+  /// Typography shared by finishes with latch controls.
+  ThemeData _controls(ThemeData t) {
     TextStyle? face(TextStyle? s, double weight) => s?.merge(
       mona(s.fontSize ?? 14, weight: weight, width: 104, color: s.color),
     );
@@ -246,13 +267,18 @@ enum Finish {
 }
 
 class Appearance extends InheritedWidget {
-  const Appearance(this.finish, {required super.child, super.key});
+  const Appearance(this.finish, {this.assets, required super.child, super.key});
   final Finish finish;
+  final ThemeAssets? assets;
   @override
-  bool updateShouldNotify(Appearance old) => finish != old.finish;
+  bool updateShouldNotify(Appearance old) =>
+      finish != old.finish || assets != old.assets;
 }
 
 extension AppColors on BuildContext {
+  ThemeAssets? get assets =>
+      dependOnInheritedWidgetOfExactType<Appearance>()?.assets;
+
   Finish get finish =>
       dependOnInheritedWidgetOfExactType<Appearance>()?.finish ??
       Finish.original;

@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
@@ -7,12 +6,10 @@ import 'package:flutter/material.dart';
 
 import '../appearance.dart';
 import '../art.dart' show odometerDigits;
+import '../controls/look.dart';
 import 'look.dart';
 
-/// The picture is composed on this canvas and scaled as one piece.
-const stageSize = Size(390, 480);
-
-/// Relights the picture once. Also used for the theme thumbnails.
+/// Relights the picture once.
 void paintStage(
   Canvas canvas,
   Size size,
@@ -40,10 +37,6 @@ void paintStage(
     level,
     feather ? 1 : 0,
   ]);
-  final maps = Glass2.instance!.maps;
-  for (var i = 0; i < 4; i++) {
-    shader.setImageSampler(i, maps[i], filterQuality: FilterQuality.medium);
-  }
   canvas.drawRect(Offset.zero & size, Paint()..shader = shader);
 }
 
@@ -90,7 +83,7 @@ class StageState extends State<Stage> with TickerProviderStateMixin {
     vsync: this,
     duration: const Duration(milliseconds: 2100),
   );
-  final _shader = Glass2.instance?.stage.fragmentShader();
+  late final _shader = Glass2.of(context).stage.fragmentShader();
   Timer? _beat;
 
   bool get _still => MediaQuery.disableAnimationsOf(context);
@@ -109,6 +102,7 @@ class StageState extends State<Stage> with TickerProviderStateMixin {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    Glass2.of(context).bindMaps(_shader);
     _sync();
   }
 
@@ -181,7 +175,7 @@ class StageState extends State<Stage> with TickerProviderStateMixin {
     _ignite.dispose();
     _power.dispose();
     _pulse.dispose();
-    _shader?.dispose();
+    _shader.dispose();
     super.dispose();
   }
 
@@ -215,7 +209,6 @@ class _StagePainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final shader = s._shader;
-    if (shader == null) return;
     paintStage(
       canvas,
       size,
@@ -258,11 +251,17 @@ class StagePicture extends StatefulWidget {
 }
 
 class _StagePictureState extends State<StagePicture> {
-  final _shader = Glass2.instance?.stage.fragmentShader();
+  late final _shader = Glass2.of(context).stage.fragmentShader();
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    Glass2.of(context).bindMaps(_shader);
+  }
 
   @override
   void dispose() {
-    _shader?.dispose();
+    _shader.dispose();
     super.dispose();
   }
 
@@ -278,15 +277,14 @@ class _StagePictureState extends State<StagePicture> {
 class _PicturePainter extends CustomPainter {
   const _PicturePainter(this.look, this.shader);
   final StagePicture look;
-  final ui.FragmentShader? shader;
+  final ui.FragmentShader shader;
 
   @override
   void paint(Canvas canvas, Size size) {
-    if (shader == null) return;
     paintStage(
       canvas,
       size,
-      shader!,
+      shader,
       day: look.day,
       fill: (look.battery ?? 100) / 100,
       ignite: look.unlocked ? 1.18 : 0,
@@ -405,29 +403,4 @@ class _DrumPainter extends CustomPainter {
   @override
   bool shouldRepaint(_DrumPainter old) =>
       old.digits != digits || old.reveal != reveal || old.finish != finish;
-}
-
-/// Charging bolt, drawn to sit on the text baseline.
-class Bolt extends CustomPainter {
-  const Bolt(this.color);
-  final Color color;
-  @override
-  void paint(Canvas canvas, Size size) {
-    final s = math.min(size.width / 7, size.height / 12);
-    canvas.scale(s);
-    canvas.drawPath(
-      Path()
-        ..moveTo(4.6, 0)
-        ..lineTo(0, 6.8)
-        ..lineTo(3.1, 6.8)
-        ..lineTo(2.3, 12)
-        ..lineTo(7, 5)
-        ..lineTo(3.9, 5)
-        ..close(),
-      Paint()..color = color,
-    );
-  }
-
-  @override
-  bool shouldRepaint(Bolt old) => old.color != color;
 }

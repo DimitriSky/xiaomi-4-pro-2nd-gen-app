@@ -4,7 +4,7 @@ import 'dart:convert';
 import 'dart:ui';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:scooter_key/glass2/mark.dart';
+import 'package:scooter_key/controls/mark.dart';
 
 Future<void> save(String path, int size, void Function(Canvas) draw) async {
   final recorder = PictureRecorder();

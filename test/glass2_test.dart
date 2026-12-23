@@ -8,10 +8,9 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:scooter_key/appearance.dart';
 import 'package:scooter_key/feedback.dart';
-import 'package:scooter_key/glass.dart';
-import 'package:scooter_key/glass2/latch.dart';
-import 'package:scooter_key/glass2/mark.dart';
-import 'package:scooter_key/glass2/picker.dart';
+import 'package:scooter_key/controls/latch.dart';
+import 'package:scooter_key/controls/mark.dart';
+import 'package:scooter_key/controls/picker.dart';
 import 'package:scooter_key/glass2/stage.dart';
 import 'package:scooter_key/main.dart';
 import 'package:scooter_key/scooter.dart';
@@ -22,6 +21,7 @@ import 'package:scooter_key/xiaomi_auth.dart';
 
 import 'session_test.dart' show FakeRadio, MemoryVault, fixtureOwner;
 import 'ui_test.dart' show FakeXiaomiDriver;
+import 'theme_helpers.dart';
 
 /// Set SCOOTER_PREVIEW to a folder to write the pictures used in the docs.
 final preview = Platform.environment['SCOOTER_PREVIEW'];
@@ -48,10 +48,7 @@ Future<void> loadFonts() async {
 }
 
 void main() {
-  setUpAll(() async {
-    await loadGlass();
-    await loadFonts();
-  });
+  setUpAll(loadFonts);
 
   late Dashboard d;
   final frame = GlobalKey();
@@ -71,12 +68,14 @@ void main() {
     addTearDown(tester.view.reset);
     addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
     d = Dashboard(vault: MemoryVault()..settings = settings);
+    await prepareTheme(tester, d);
     await tester.pumpWidget(RepaintBoundary(key: frame, child: ScooterApp(d)));
     await tester.pumpAndSettle();
   }
 
   Future<void> shoot(WidgetTester tester, String name) async {
     if (preview == null) return;
+    await settleThumbnails(tester);
     await tester.runAsync(() async {
       final image =
           await (frame.currentContext!.findRenderObject()
@@ -349,7 +348,7 @@ void main() {
       await tester.ensureVisible(option);
       await tester.pumpAndSettle();
       await tester.tap(option);
-      await tester.pumpAndSettle();
+      await settleTheme(tester, d, finish);
       expect(d.preferences.finish, finish);
       expect(tester.takeException(), isNull);
       await tester.pageBack();
@@ -436,6 +435,7 @@ void main() {
       ..settings = night
       ..saved = Profile('local-test-1234', fixtureOwner);
     d = Dashboard(vault: vault, radio: radio);
+    await prepareTheme(tester, d);
     await tester.pumpWidget(RepaintBoundary(key: frame, child: ScooterApp(d)));
     await tester.pumpAndSettle();
     expect(d.error, isNull);
@@ -544,6 +544,7 @@ void main() {
       await tap(find.byTooltip('Increase divider'));
       expect(d.preferences.divider, 2.1);
       await tap(find.bySemanticsLabel('Day'));
+      await settleTheme(tester, d, Finish.day2);
       await tap(find.text('Light on Lock'));
       await tap(find.text('Light on Unlock'));
       expect(find.text('Glass controls'), findsNothing);
@@ -594,7 +595,9 @@ void main() {
     await tap(find.byTooltip('Increase divider'), 'stage');
     await tap(find.text('Reset'), 'stage');
     await tap(find.bySemanticsLabel('Day'), 'stage');
+    await settleTheme(tester, d, Finish.day2);
     await tap(find.bySemanticsLabel('Night'), 'stage');
+    await settleTheme(tester, d, Finish.night2);
     await tap(find.text('Light on Lock'), 'stage');
     await tap(find.bySemanticsLabel('Wide handle'), 'stage');
     await tap(find.text('Full-width Lock button'), 'stage');
@@ -768,6 +771,7 @@ void main() {
         vault: MemoryVault()
           ..settings = '{"finish":"night2","look":2,"logoMotion":$motion}',
       );
+      await prepareTheme(tester, dash);
       await dash.start();
       await tester.pumpWidget(ScooterApp(dash, key: ValueKey(motion)));
       await tester.pump();
@@ -795,6 +799,7 @@ void main() {
         name: 'Test scooter',
       );
     d = Dashboard(vault: vault, radio: radio);
+    await prepareTheme(tester, d);
     await tester.pumpWidget(RepaintBoundary(key: frame, child: ScooterApp(d)));
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Settings'));
@@ -881,6 +886,7 @@ void main() {
         ),
       ],
     );
+    await prepareTheme(tester, d);
     await tester.pumpWidget(
       RepaintBoundary(
         key: frame,

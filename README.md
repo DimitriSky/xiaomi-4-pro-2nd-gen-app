@@ -96,12 +96,21 @@ While the dashboard is open, ScooterKey checks the motor about every three secon
 - `lib/appearance.dart`, `lib/surfaces.dart` and `lib/settings.dart` — Themes, interactive surfaces and persistent controls.
 - `lib/glass.dart`, `lib/glass_motion.dart`, `lib/unlock_slider.dart` & `shaders/magnetic.frag` — Glass controls, spring motion, refraction, and progress animations.
 - `lib/instrument/`, `assets/instrument/` & `tool/instrument/` — Instrument: dials, pilot lamp, slide switch and the renderer of its metal parts.
-- `lib/glass2/` & `shaders/glass2_*.frag` — Glass v2: the relit scooter, slabs, motor latch, dashboard, theme picker and logo.
+- `lib/controls/` — Shared latch gestures, settings controls, picker, dashboard layout, logo animation and key screens. The picker displays small PNGs from `assets/previews/`.
+- `lib/glass2/` & `shaders/glass2_*.frag` — Glass v2 lighting, glass controls, scooter and readout.
 - `tool/glass2/` — The path tracer and texture packer behind the glass scooter (`assets/glass2`).
 - `lib/main.dart` & `lib/art.dart` — Dashboard, instrument display, Xiaomi onboarding, scooter selector, advanced setup, demo mode, and custom vector artwork.
 - `android/` & `ios/` — Native platform runners, Android Quick Settings `TileService`, home-screen `AppWidgetProvider`, and ephemeral Android 14+ `dataSync` sign-in keep-alive service.
 
 ---
+
+## Adding a finish
+
+1. Create `lib/<name>/skin.dart`. Extend `Skin` from `lib/controls/skin.dart`, supply a `Palette` and implement the drawing methods. Keep pointer handling, sounds and scooter commands in the shared controls.
+2. Add artwork under `assets/<name>/`. Register the directory and any shaders in `pubspec.yaml`. Return the decoded images from `Skin.load` in a `ThemeAssets` object. Read the current set through `context.assets`. The dashboard retires the previous set after the replacement frame. A variant can reuse shared images with `ThemeAssets.decode(..., reuse: previous)` when both sets use the same artwork.
+3. Add `assets/previews/<name>.png` for each variant. Existing cards use 360 × 391 px. The picker supplies the rounded clip and label.
+4. Import the skin in `lib/appearance.dart` and add one `Finish` entry with its label, icon and const skin. The enum name is both the saved ID and the preview filename stem. Keep existing names stable. For a paired day finish, set `night:` to the corresponding night entry. Both pickers follow registry order.
+5. Run `flutter analyze` and `flutter test --no-pub -j 4`. Check the picker, demo latch and key screens in widget tests. `test/theme_test.dart` covers image lifetime and switching between finishes.
 
 ## Build & Test
 

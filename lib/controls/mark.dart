@@ -4,7 +4,6 @@ import 'package:flutter/material.dart';
 
 import '../appearance.dart';
 import '../brand.dart';
-import '../instrument/parts.dart' show signal;
 import 'look.dart';
 
 /// The Glass v2 mark: a scooter and a key in one line. The large wheel is the
@@ -17,11 +16,12 @@ class KeyLine extends CustomPainter {
     this.front = false,
     this.glow = true,
     this.ink,
+    this.dotColor,
   });
   final bool day, front, glow;
 
   /// Printed in one colour instead of glowing, except for the dot.
-  final Color? ink;
+  final Color? ink, dotColor;
   final double progress;
 
   static Path line(bool front) => front
@@ -97,8 +97,8 @@ class KeyLine extends CustomPainter {
         dot(front),
         9 * Curves.easeOutBack.transform(((progress - .55) / .45).clamp(0, 1)),
         Paint()
-          ..color = ink != null
-              ? signal
+          ..color = dotColor != null
+              ? dotColor!
               : front
               ? (day ? const Color(0xffdd3412) : const Color(0xffff4a24))
               : (day ? const Color(0xfff06a1a) : const Color(0xffffb072)),
@@ -112,7 +112,8 @@ class KeyLine extends CustomPainter {
       old.day != day ||
       old.progress != progress ||
       old.front != front ||
-      old.ink != ink;
+      old.ink != ink ||
+      old.dotColor != dotColor;
 }
 
 /// Mark and wordmark. The mark draws itself while the letters arrive with one
@@ -181,13 +182,9 @@ class _KeyBrandState extends State<KeyBrand>
             children: [
               CustomPaint(
                 size: const Size.square(30),
-                painter: KeyLine(
-                  day: f.day,
-                  front: widget.front,
-                  ink: f.steel ? f.text : null,
-                  progress: Curves.easeInOutCubic.transform(
-                    (t / .72).clamp(0, 1),
-                  ),
+                painter: f.skin!.logo(
+                  widget.front,
+                  Curves.easeInOutCubic.transform((t / .72).clamp(0, 1)),
                 ),
               ),
               const SizedBox(width: 10),

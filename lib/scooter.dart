@@ -4,9 +4,12 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import 'appearance.dart';
+import 'controls/skin.dart';
+import 'glass.dart' show loadGlass;
 import 'bluetooth.dart';
 import 'feedback.dart';
 import 'protocol.dart';
@@ -106,7 +109,7 @@ class Preferences {
   final MotorSound motorSound;
   final bool glass, alerts, showBattery, lockLight, unlockLight;
 
-  /// Glass v2 only: handle shape, the full-width Lock button and the logo.
+  /// Latch controls: handle shape, the full-width Lock button and the logo.
   final bool wideLatch, fillUnlocked, frontWheelLogo, logoMotion;
   const Preferences({
     this.divider = 2,
@@ -125,7 +128,8 @@ class Preferences {
 
   factory Preferences.decode(String raw) {
     final map = jsonDecode(raw) as Map;
-    final divisor = (map['divider'] as num?)?.toDouble();
+    final rawDivider = map['divider'];
+    final divisor = rawDivider is num ? rawDivider.toDouble() : null;
     return Preferences(
       motorSound: MotorSound.values.firstWhere(
         (s) => s.name == map['motorSound'],
@@ -231,13 +235,47 @@ class Dashboard extends ChangeNotifier {
   final appearance = ValueNotifier(Finish.night2);
   Preferences _preferences = const Preferences();
   Preferences get preferences => _preferences;
-  set preferences(Preferences value) {
-    _preferences = value;
-    appearance.value = value.finish;
+  ThemeAssets? _assets;
+  ThemeAssets? get assets => _assets;
+  bool _prepared = false;
+  bool _disposed = false;
+
+  // main awaits this before runApp. Headless sessions can start without
+  // constructing a renderer or decoding any images.
+  Future<void> prepareAppearance() async {
+    if (_prepared) return;
+    await _restorePreferences();
+    final loaded = await _load(preferences.finish);
+    if (_disposed) {
+      loaded?.dispose();
+      return;
+    }
+    _prepared = true;
+    _assets = loaded;
+    appearance.value = preferences.finish;
+  }
+
+  Future<void> _restorePreferences() async {
+    try {
+      _preferences = await vault.preferences();
+    } catch (_) {
+      // Missing, inaccessible or corrupt display settings never block login.
+      _preferences = const Preferences();
+    }
+  }
+
+  Future<ThemeAssets?> _load(Finish finish) async {
+    final skin = finish.skin;
+    if (skin != null) return skin.load(_assets);
+    // Original can also opt into the magnetic slider.
+    await loadGlass();
+    return null;
   }
 
   @override
   void dispose() {
+    _disposed = true;
+    _assets?.dispose();
     appearance.dispose();
     super.dispose();
   }
@@ -252,13 +290,41 @@ class Dashboard extends ChangeNotifier {
   // A fast sequence of toggles must reach secure storage in order, even
   // when the settings route is already closing.
   Future<void> _saving = Future.value();
+  Finish? _requested;
   Future<void> savePreferences(Preferences value) {
+    final finish = value.finish;
+    _requested = finish;
     final write = _saving.then((_) async {
-      await vault.savePreferences(value);
-      preferences = value;
+      // Coalesce superseded choices, including a return to the active theme
+      // while a different set of images is still being decoded.
+      if (_disposed || finish != _requested) return;
+      final changing = finish != preferences.finish;
+      final next = changing ? await _load(finish) : null;
+      var published = false;
+      try {
+        if (_disposed || finish != _requested) return;
+        await vault.savePreferences(value);
+        if (_disposed || finish != _requested) return;
+        _preferences = value;
+        if (changing) {
+          final previous = _assets;
+          _assets = next;
+          published = true;
+          appearance.value = finish;
+          // Routes below Settings also rebuild. Their old painters and
+          // shaders stay valid through the frame that replaces them.
+          if (previous != null) {
+            SchedulerBinding.instance.addPostFrameCallback(
+              (_) => previous.dispose(),
+            );
+          }
+        }
+      } finally {
+        if (!published) next?.dispose();
+      }
       if (!value.alerts) _alert = ChargeAlert();
       if (!demo) await _checkAlert();
-      notifyListeners();
+      if (!_disposed) notifyListeners();
     });
     _saving = write.catchError((Object _) {});
     return write;
@@ -438,10 +504,9 @@ class Dashboard extends ChangeNotifier {
   }
 
   Future<void> start() async {
-    try {
-      preferences = await vault.preferences();
-    } catch (_) {
-      // A missing or damaged display preference must never block authentication.
+    if (!_prepared) {
+      await _restorePreferences();
+      appearance.value = preferences.finish;
     }
     try {
       final profile = await vault.read();

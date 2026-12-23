@@ -13,9 +13,9 @@ import 'readings.dart';
 import 'bluetooth.dart';
 import 'feedback.dart';
 import 'glass.dart';
-import 'glass2/dashboard.dart';
-import 'glass2/latch.dart' show Choice;
-import 'glass2/setup.dart';
+import 'controls/dashboard.dart';
+import 'controls/latch.dart' show Choice;
+import 'controls/setup.dart';
 import 'settings.dart';
 import 'protocol.dart';
 import 'scooter.dart';
@@ -34,8 +34,9 @@ Future<void> main() async {
       systemNavigationBarContrastEnforced: false,
     ),
   );
-  await loadGlass();
-  runApp(ScooterApp(Dashboard()));
+  final dashboard = Dashboard();
+  await dashboard.prepareAppearance();
+  runApp(ScooterApp(dashboard));
 }
 
 typedef SetupRequest = ({OwnerKey key, String? mac, String? name});
@@ -51,6 +52,7 @@ class ScooterApp extends StatelessWidget {
     child: Home(controller, authDriver: authDriver),
     builder: (_, finish, home) => Appearance(
       finish,
+      assets: controller.assets,
       child: MaterialApp(
         title: 'ScooterKey',
         debugShowCheckedModeBanner: false,
@@ -85,7 +87,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       for (final id in ids) DiscoveredScooter(id: id, mac: normalizeMac(id)),
     ]);
     d.selectScooter = _showCandidatePicker;
-    unawaited(d.start());
+    unawaited(d.prepareAppearance().then((_) => d.start()));
   }
 
   Future<String?> _showCandidatePicker(List<DiscoveredScooter> scooters) =>
@@ -219,7 +221,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
             return const Center(child: CircularProgressIndicator());
           }
           if (context.finish.v2) {
-            return Glass2Dashboard(
+            return LatchDashboard(
               d,
               replay: brandReplay,
               onSettings: openSettings,

@@ -7,18 +7,14 @@ import '../charging.dart';
 import '../feedback.dart';
 import '../readings.dart' show Reading;
 import '../scooter.dart';
-import '../instrument/panel.dart';
-import '../instrument/parts.dart';
 import 'latch.dart';
 import 'look.dart';
 import 'mark.dart';
 import 'slab.dart';
-import 'stage.dart';
 
-/// The Glass v2 dashboard. Type sits in the open frame between deck and stem,
-/// so the scooter and its numbers read as one picture.
-class Glass2Dashboard extends StatefulWidget {
-  const Glass2Dashboard(
+/// The dashboard shared by finishes with a sliding latch.
+class LatchDashboard extends StatefulWidget {
+  const LatchDashboard(
     this.dashboard, {
     super.key,
     required this.replay,
@@ -31,10 +27,10 @@ class Glass2Dashboard extends StatefulWidget {
   final VoidCallback onSettings, onSignIn, onAdvanced;
 
   @override
-  State<Glass2Dashboard> createState() => _Glass2DashboardState();
+  State<LatchDashboard> createState() => _LatchDashboardState();
 }
 
-class _Glass2DashboardState extends State<Glass2Dashboard> {
+class _LatchDashboardState extends State<LatchDashboard> {
   final _drag = ValueNotifier(0.0);
   Dashboard get d => widget.dashboard;
 
@@ -55,7 +51,7 @@ class _Glass2DashboardState extends State<Glass2Dashboard> {
           Padding(
             padding: EdgeInsets.only(
               top: 6,
-              bottom: context.finish.steel ? 12 : 4,
+              bottom: context.finish.skin!.headerPadding,
             ),
             child: MediaQuery.withClampedTextScaling(
               maxScaleFactor: 1.25,
@@ -105,7 +101,7 @@ class _Glass2DashboardState extends State<Glass2Dashboard> {
             ),
           ),
         ),
-        if (context.finish.steel) const Seam(),
+        ?context.finish.skin!.headerDivider,
         Expanded(
           child: LayoutBuilder(
             builder: (context, box) {
@@ -161,7 +157,7 @@ class _Glass2DashboardState extends State<Glass2Dashboard> {
         ),
       ),
       child: CustomPaint(
-        painter: context.finish.steel ? const SteelPlate(shade: false) : null,
+        painter: context.finish.skin!.footer(context),
         child: Padding(
           padding: EdgeInsets.only(top: 26, bottom: bottom),
           child: _page(
@@ -185,62 +181,6 @@ class _Glass2DashboardState extends State<Glass2Dashboard> {
       ),
     ),
   );
-
-  /// Scales the composition to the space left by [below], never past the page.
-  Widget _picture(
-    double width,
-    double available,
-    double below, {
-    required Widget type,
-    required bool idle,
-  }) {
-    final height = (available - below).clamp(
-      300.0,
-      math.min(width, 480) * stageSize.height / stageSize.width,
-    );
-    final data = d.data;
-    final feather = height * stageSize.width / stageSize.height < width - 1;
-    return SizedBox(
-      height: height,
-      width: width,
-      child: FittedBox(
-        child: SizedBox.fromSize(
-          size: stageSize,
-          child: MediaQuery.withClampedTextScaling(
-            maxScaleFactor: 1.12,
-            child: Stack(
-              clipBehavior: Clip.none,
-              children: [
-                type,
-                if (context.finish.steel)
-                  const Positioned(
-                    left: 9,
-                    bottom: 34,
-                    width: 372,
-                    height: 318,
-                    child: CustomPaint(painter: SteelScooter()),
-                  )
-                else
-                  Positioned.fill(
-                    child: IgnorePointer(
-                      child: Stage(
-                        locked: data?.locked,
-                        battery: data?.battery,
-                        charging: d.stats.charging == true,
-                        searching: d.busy && d.readingStatus,
-                        idle: idle,
-                        drag: _drag,
-                        feather: feather,
-                      ),
-                    ),
-                  ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
 
   Widget _live(BuildContext context, double width, double available) {
     final f = context.finish;
@@ -272,19 +212,7 @@ class _Glass2DashboardState extends State<Glass2Dashboard> {
             if (data?.total != null)
               'Odometer ${data!.total!.toStringAsFixed(1)} km',
           ].join(', '),
-          child: f.steel
-              ? SizedBox(
-                  height: math.max(300, available - below),
-                  width: math.min(width, 480),
-                  child: InstrumentPanel(d, drag: _drag),
-                )
-              : _picture(
-                  width,
-                  available,
-                  below,
-                  idle: false,
-                  type: _Readout(d),
-                ),
+          child: f.skin!.panel(context, d, _drag, width, available - below),
         ),
         if (d.error != null)
           _page(
@@ -296,10 +224,10 @@ class _Glass2DashboardState extends State<Glass2Dashboard> {
         if (details)
           // The slab overlaps the lit floor, which gives the frost its color.
           Transform.translate(
-            offset: Offset(0, f.steel ? 6 : -10),
+            offset: Offset(0, f.skin!.metricsOffset),
             child: _page(
               TweenAnimationBuilder<Color?>(
-                tween: ColorTween(end: Glow.of(data?.locked, f.day)),
+                tween: ColorTween(end: f.skin!.light(data?.locked)),
                 duration: const Duration(milliseconds: 700),
                 builder: (_, tint, _) => Slab(
                   radius: 26,
@@ -334,11 +262,10 @@ class _Glass2DashboardState extends State<Glass2Dashboard> {
     return Column(
       mainAxisAlignment: MainAxisAlignment.center,
       children: [
-        _picture(
+        scooterPicture(
           width,
-          available,
-          d.error == null ? 158 : 250,
-          idle: true,
+          available - (d.error == null ? 158 : 250),
+          scooter: (feather) => f.skin!.welcome(context, d, _drag, feather),
           type: Positioned(
             left: 22,
             top: 26,
@@ -413,7 +340,7 @@ class _Notice extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Slab(
     radius: 22,
-    tint: Glow.alarm,
+    tint: context.finish.skin!.alarm,
     energy: 1.4,
     lamp: const Offset(.05, 20),
     padding: const EdgeInsets.fromLTRB(18, 14, 18, 14),
@@ -433,144 +360,6 @@ class _Notice extends StatelessWidget {
       ),
     ),
   );
-}
-
-/// Status, battery, odometer and range, set in the frame of the scooter.
-class _Readout extends StatelessWidget {
-  const _Readout(this.d);
-  final Dashboard d;
-
-  @override
-  Widget build(BuildContext context) {
-    final f = context.finish;
-    final data = d.data;
-    final locked = data?.locked;
-    final still = MediaQuery.disableAnimationsOf(context);
-    final time = d.updated == null
-        ? ''
-        : TimeOfDay.fromDateTime(d.updated!).format(context);
-    final low = data?.battery != null && data!.battery! <= 15;
-    return Stack(
-      children: [
-        Positioned(
-          left: 22,
-          top: 20,
-          width: 188,
-          child: Semantics(
-            liveRegion: true,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                TweenAnimationBuilder<double>(
-                  key: ValueKey(locked),
-                  tween: Tween(begin: 0, end: 1),
-                  duration: Duration(milliseconds: still ? 0 : 420),
-                  curve: Curves.easeOutCubic,
-                  builder: (_, t, _) => FittedBox(
-                    fit: BoxFit.scaleDown,
-                    alignment: Alignment.centerLeft,
-                    child: Text(
-                      locked == null
-                          ? (d.busy ? 'Connecting' : 'Unknown')
-                          : locked
-                          ? 'Locked'
-                          : 'Unlocked',
-                      maxLines: 1,
-                      // The word settles into its width, like a lens focusing.
-                      style: mona(
-                        37,
-                        weight: 520,
-                        width: 92 + 20 * t,
-                        spacing: -.7,
-                        height: 1.15,
-                        color: f.text.withValues(alpha: t),
-                      ),
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 3),
-                Text(
-                  d.progress ??
-                      (d.demo
-                          ? 'Simulated motor'
-                          : locked == null
-                          ? 'Tap Reconnect'
-                          : 'Checked $time'),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: mona(13.5, weight: 430, color: f.secondary),
-                ),
-              ],
-            ),
-          ),
-        ),
-        Positioned(
-          left: 22,
-          top: 146,
-          width: 230,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              if (d.range != null)
-                FittedBox(
-                  fit: BoxFit.scaleDown,
-                  alignment: Alignment.centerLeft,
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.baseline,
-                    textBaseline: TextBaseline.alphabetic,
-                    children: [
-                      Reading(
-                        d.range!.toStringAsFixed(1),
-                        style: mona(
-                          82,
-                          weight: 300,
-                          width: 100,
-                          spacing: -3,
-                          height: 1,
-                          color: f.text,
-                        ),
-                      ),
-                      const SizedBox(width: 9),
-                      Text(
-                        'km',
-                        style: mona(19, weight: 460, color: f.secondary),
-                      ),
-                    ],
-                  ),
-                ),
-              const SizedBox(height: 10),
-              if (data?.battery != null || data?.total != null)
-                Padding(
-                  padding: const EdgeInsets.only(left: 3),
-                  child: Row(
-                    children: [
-                      if (d.stats.charging == true) ...[
-                        CustomPaint(
-                          size: const Size(9, 15),
-                          painter: Bolt(f.text),
-                        ),
-                        const SizedBox(width: 5),
-                      ],
-                      if (data?.battery != null)
-                        Reading(
-                          '${data!.battery}%',
-                          style: mona(
-                            17,
-                            weight: 600,
-                            color: low ? f.danger : f.text,
-                          ),
-                        ),
-                      const SizedBox(width: 12),
-                      if (data?.total != null) Drums(data!.total!),
-                    ],
-                  ),
-                ),
-            ],
-          ),
-        ),
-      ],
-    );
-  }
 }
 
 /// Five readings on one line. The unit is the label.
@@ -634,4 +423,35 @@ class Metrics extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Scale the greeting and scooter in the same coordinate space.
+Widget scooterPicture(
+  double width,
+  double available, {
+  required Widget type,
+  required Widget Function(bool feather) scooter,
+}) {
+  const size = stageSize;
+  final height = available.clamp(
+    300.0,
+    math.min(width, 480) * size.height / size.width,
+  );
+  final feather = height * size.width / size.height < width - 1;
+  return SizedBox(
+    height: height,
+    width: width,
+    child: FittedBox(
+      child: SizedBox.fromSize(
+        size: size,
+        child: MediaQuery.withClampedTextScaling(
+          maxScaleFactor: 1.12,
+          child: Stack(
+            clipBehavior: Clip.none,
+            children: [type, scooter(feather)],
+          ),
+        ),
+      ),
+    ),
+  );
 }

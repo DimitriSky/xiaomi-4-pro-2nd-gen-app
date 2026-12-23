@@ -4,8 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/physics.dart';
 
 import '../art.dart' show odometerDigits;
-import '../glass2/look.dart';
-import '../glass2/stage.dart' show Bolt;
+import '../controls/look.dart';
 import '../scooter.dart';
 import 'parts.dart';
 
@@ -43,8 +42,10 @@ class InstrumentPanel extends StatelessWidget {
                   top: top - scooter * 318 / 372 + 1,
                   width: scooter,
                   height: scooter * 318 / 372,
-                  child: const RepaintBoundary(
-                    child: CustomPaint(painter: SteelScooter()),
+                  child: RepaintBoundary(
+                    child: CustomPaint(
+                      painter: SteelScooter(Machined.of(context)),
+                    ),
                   ),
                 ),
                 Positioned(
@@ -226,12 +227,15 @@ class _PilotLampState extends State<PilotLamp> with TickerProviderStateMixin {
 
   @override
   Widget build(BuildContext context) => RepaintBoundary(
-    child: CustomPaint(painter: _LampPainter(_heat, _blink, widget.drag)),
+    child: CustomPaint(
+      painter: _LampPainter(Machined.of(context), _heat, _blink, widget.drag),
+    ),
   );
 }
 
 class _LampPainter extends CustomPainter {
-  _LampPainter(this.heat, this.blink, this.drag)
+  final Machined parts;
+  _LampPainter(this.parts, this.heat, this.blink, this.drag)
     : super(repaint: Listenable.merge([heat, blink, drag]));
   final Animation<double> heat, blink;
   final ValueNotifier<double> drag;
@@ -239,14 +243,14 @@ class _LampPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final rect = Offset.zero & size;
-    Machined.draw(canvas, 'lamp', rect);
+    parts.draw(canvas, 'lamp', rect);
     final warm = Curves.easeIn.transform(drag.value.clamp(0.0, 1.0)) * .75;
     final level = math.max(
       math.max(heat.value, warm),
       Curves.easeInOut.transform(blink.value) * .85,
     );
     if (level <= 0) return;
-    Machined.draw(
+    parts.draw(
       canvas,
       'lamplight',
       rect,
@@ -455,7 +459,9 @@ class RangeDial extends StatelessWidget {
     return Stack(
       fit: StackFit.expand,
       children: [
-        RepaintBoundary(child: CustomPaint(painter: _RangeFace(end))),
+        RepaintBoundary(
+          child: CustomPaint(painter: _RangeFace(Machined.of(context), end)),
+        ),
         Needle(
           value: (km ?? 0) / end,
           kick: kick,
@@ -483,12 +489,13 @@ abstract final class _Range {
 }
 
 class _RangeFace extends CustomPainter {
-  const _RangeFace(this.end);
+  final Machined parts;
+  const _RangeFace(this.parts, this.end);
   final double end;
 
   @override
   void paint(Canvas canvas, Size size) {
-    Machined.draw(canvas, 'range', Offset.zero & size);
+    parts.draw(canvas, 'range', Offset.zero & size);
     final steps = 30, major = 10;
     for (var i = 0; i <= steps; i++) {
       final a = _Range.angle(i / steps);
@@ -604,7 +611,9 @@ class BatteryDial extends StatelessWidget {
   Widget build(BuildContext context) => Stack(
     fit: StackFit.expand,
     children: [
-      const RepaintBoundary(child: CustomPaint(painter: _BatteryFace())),
+      RepaintBoundary(
+        child: CustomPaint(painter: _BatteryFace(Machined.of(context))),
+      ),
       Needle(
         value: (percent ?? 0) / 100,
         kick: kick,
@@ -630,11 +639,12 @@ abstract final class _Battery {
 }
 
 class _BatteryFace extends CustomPainter {
-  const _BatteryFace();
+  final Machined parts;
+  const _BatteryFace(this.parts);
 
   @override
   void paint(Canvas canvas, Size size) {
-    Machined.draw(canvas, 'battery', Offset.zero & size);
+    parts.draw(canvas, 'battery', Offset.zero & size);
     // The last 15 percent are marked in the signal colour.
     canvas.drawArc(
       Rect.fromCircle(center: _Battery.pivot, radius: 55.5),
@@ -726,18 +736,20 @@ class Counter extends StatelessWidget {
       milliseconds: MediaQuery.disableAnimationsOf(context) ? 0 : 1500,
     ),
     curve: Curves.easeOutCubic,
-    builder: (_, t, _) => CustomPaint(painter: _CounterPainter(km, t)),
+    builder: (_, t, _) =>
+        CustomPaint(painter: _CounterPainter(Machined.of(context), km, t)),
   );
 }
 
 class _CounterPainter extends CustomPainter {
-  const _CounterPainter(this.km, this.reveal);
+  final Machined parts;
+  const _CounterPainter(this.parts, this.km, this.reveal);
   final double? km;
   final double reveal;
 
   @override
   void paint(Canvas canvas, Size size) {
-    Machined.draw(canvas, 'counter', Offset.zero & size);
+    parts.draw(canvas, 'counter', Offset.zero & size);
     final digits = km == null ? '     ' : odometerDigits(km!).padLeft(5, '0');
     final window = Rect.fromLTRB(5.2, 5.2, size.width - 5.2, size.height - 5.2);
     canvas.save();

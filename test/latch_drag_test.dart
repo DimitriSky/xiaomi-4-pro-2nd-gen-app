@@ -1,8 +1,15 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:scooter_key/glass2/latch.dart';
+import 'package:scooter_key/appearance.dart';
+import 'package:scooter_key/controls/latch.dart';
+import 'package:scooter_key/glass2/look.dart';
 
 void main() {
+  late Glass2 assets;
+  setUpAll(() async {
+    assets = await Glass2.load(false, null);
+  });
+  tearDownAll(() => assets.dispose());
   late ValueNotifier<double> progress;
   late int locks, unlocks;
   setUp(() {
@@ -11,21 +18,25 @@ void main() {
   });
   tearDown(() => progress.dispose());
 
-  Widget host(bool? locked, {bool wide = false}) => MaterialApp(
-    home: Center(
-      child: SizedBox(
-        width: 344,
-        child: Latch(
-          locked: locked,
-          busy: false,
-          reading: false,
-          stage: null,
-          succeeded: true,
-          drag: progress,
-          wideHandle: wide,
-          onUnlock: () => unlocks++,
-          onLock: () => locks++,
-          onReconnect: () => fail('Unexpected reconnect'),
+  Widget host(bool? locked, {bool wide = false}) => Appearance(
+    Finish.night2,
+    assets: assets,
+    child: MaterialApp(
+      home: Center(
+        child: SizedBox(
+          width: 344,
+          child: Latch(
+            locked: locked,
+            busy: false,
+            reading: false,
+            stage: null,
+            succeeded: true,
+            drag: progress,
+            wideHandle: wide,
+            onUnlock: () => unlocks++,
+            onLock: () => locks++,
+            onReconnect: () => fail('Unexpected reconnect'),
+          ),
         ),
       ),
     ),

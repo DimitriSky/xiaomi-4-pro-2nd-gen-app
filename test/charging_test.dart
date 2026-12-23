@@ -63,6 +63,7 @@ MemoryVault classic() =>
     MemoryVault()..settings = '{"finish":"dark","look":3,"showBattery":true}';
 
 void main() {
+  setUpAll(loadGlass);
   test('reject invalid fields and preserve signed charging measurements', () {
     final stats = ChargeStats.decode({
       Field.charging: [2],

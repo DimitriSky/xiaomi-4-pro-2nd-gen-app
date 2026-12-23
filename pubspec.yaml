@@ -27,6 +27,7 @@ flutter:
     - assets/sounds/
     - assets/glass2/
     - assets/instrument/
+    - assets/previews/
   shaders:
     - shaders/magnetic.frag
     - shaders/glass2_stage.frag

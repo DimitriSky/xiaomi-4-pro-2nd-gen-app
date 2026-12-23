@@ -5,23 +5,20 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:scooter_key/appearance.dart';
-import 'package:scooter_key/glass.dart';
-import 'package:scooter_key/glass2/latch.dart';
+import 'package:scooter_key/controls/latch.dart';
 import 'package:scooter_key/instrument/panel.dart';
 import 'package:scooter_key/main.dart';
 import 'package:scooter_key/scooter.dart';
 
 import 'glass2_test.dart' show loadFonts;
 import 'session_test.dart' show MemoryVault;
+import 'theme_helpers.dart';
 
 /// Set SCOOTER_PREVIEW to a folder to write the pictures used in the docs.
 final preview = Platform.environment['SCOOTER_PREVIEW'];
 
 void main() {
-  setUpAll(() async {
-    await loadGlass();
-    await loadFonts();
-  });
+  setUpAll(loadFonts);
 
   late Dashboard d;
   final frame = GlobalKey();
@@ -45,12 +42,14 @@ void main() {
     addTearDown(tester.view.reset);
     addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
     d = Dashboard(vault: MemoryVault()..settings = settings ?? saved());
+    await prepareTheme(tester, d);
     await tester.pumpWidget(RepaintBoundary(key: frame, child: ScooterApp(d)));
     await tester.pumpAndSettle();
   }
 
   Future<void> shoot(WidgetTester tester, String name) async {
     if (preview == null) return;
+    await settleThumbnails(tester);
     await tester.runAsync(() async {
       final image =
           await (frame.currentContext!.findRenderObject()
@@ -196,7 +195,7 @@ void main() {
       await tester.ensureVisible(find.text(name));
       await tester.pumpAndSettle();
       await tester.tap(find.text(name));
-      await tester.pumpAndSettle();
+      await settleTheme(tester, d, finish);
       expect(d.preferences.finish, finish);
       await tester.pageBack();
       await tester.pumpAndSettle();

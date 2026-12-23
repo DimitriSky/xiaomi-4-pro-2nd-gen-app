@@ -2,9 +2,10 @@ import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
-import '../glass2/look.dart';
+import '../appearance.dart';
+import '../controls/look.dart';
+import '../controls/skin.dart';
 import '../glass_motion.dart';
 
 /// Black print on bare metal, and the one signal colour.
@@ -12,10 +13,9 @@ const steelInk = Color(0xff161615), signal = Color(0xfff0650f);
 
 /// Parts of the Instrument theme, rendered by tool/instrument/bake.py.
 /// Every picture carries a margin for the shadow it casts on the plate.
-class Machined {
-  Machined._(this._images);
-  final Map<String, ui.Image> _images;
-  static Machined? instance;
+class Machined extends ThemeAssets {
+  Machined._(super.images);
+  static Machined of(BuildContext context) => context.assets as Machined;
   static const scale = 3.0;
 
   /// Margin around the part, in dp.
@@ -43,26 +43,12 @@ class Machined {
     'lamplight': 0.0,
   };
 
-  static Future<void> load() async {
-    if (instance != null) return;
-    Future<ui.Image> decode(String name) async {
-      final data = await rootBundle.load('assets/instrument/$name.webp');
-      final codec = await ui.instantiateImageCodec(data.buffer.asUint8List());
-      final frame = await codec.getNextFrame();
-      codec.dispose();
-      return frame.image;
-    }
-
-    final images = await Future.wait(_parts.keys.map(decode));
-    instance = Machined._(Map.fromIterables(_parts.keys, images));
-  }
-
-  static ui.Image? image(String name) => instance?._images[name];
+  static Future<Machined> load() async =>
+      Machined._(await ThemeAssets.decode('instrument', _parts.keys));
 
   /// Draws a part so that its body, without the shadow, fills [body].
-  static void draw(Canvas canvas, String name, Rect body, {Paint? paint}) {
-    final picture = image(name);
-    if (picture == null) return;
+  void draw(Canvas canvas, String name, Rect body, {Paint? paint}) {
+    final picture = images[name]!;
     final margin = _parts[name]!;
     final source =
         Offset.zero & Size(picture.width + 0.0, picture.height + 0.0);
@@ -76,9 +62,8 @@ class Machined {
   }
 
   /// Draws a long part at any width. Its ends keep their shape.
-  static void strip(Canvas canvas, String name, Rect body, {Paint? paint}) {
-    final picture = image(name);
-    if (picture == null) return;
+  void strip(Canvas canvas, String name, Rect body, {Paint? paint}) {
+    final picture = images[name]!;
     final p = paint ?? (Paint()..filterQuality = FilterQuality.medium);
     final margin = _parts[name]!;
     final width = picture.width + 0.0, height = picture.height + 0.0;
@@ -104,7 +89,8 @@ class Machined {
 
 /// The faceplate: bead-blasted aluminium in light from the upper left.
 class SteelPlate extends CustomPainter {
-  const SteelPlate({this.shade = true});
+  final Machined parts;
+  const SteelPlate(this.parts, {this.shade = true});
 
   /// Without shade only the grain is drawn, over whatever is below.
   final bool shade;
@@ -124,8 +110,7 @@ class SteelPlate extends CustomPainter {
           ).createShader(rect),
       );
     }
-    final grain = Machined.image('grain');
-    if (grain == null) return;
+    final grain = parts.images['grain']!;
     canvas.drawRect(
       rect,
       Paint()
@@ -170,6 +155,7 @@ class Seam extends StatelessWidget {
 /// The Instrument version of a slab: a shallow milled pocket in the plate,
 /// or a turned push button when it is [raised].
 void paintSteelSlab(
+  Machined parts,
   Canvas canvas,
   Size size, {
   required double radius,
@@ -186,8 +172,8 @@ void paintSteelSlab(
         BlendMode.srcATop,
       );
     (size.width - size.height).abs() < 1
-        ? Machined.draw(canvas, 'button', rect, paint: pressed)
-        : Machined.strip(canvas, 'action', rect, paint: pressed);
+        ? parts.draw(canvas, 'button', rect, paint: pressed)
+        : parts.strip(canvas, 'action', rect, paint: pressed);
     return;
   }
   final shape = RRect.fromRectAndRadius(
@@ -249,7 +235,9 @@ RRect _shutter(double end, double height) => RRect.fromLTRBAndCorners(
 /// The motor switch: a knob on an enamelled shutter in a milled slot. The
 /// shutter is fixed to the knob, so sliding uncovers the signal colour.
 class SteelLatch extends CustomPainter {
-  const SteelLatch({
+  final Machined parts;
+  const SteelLatch(
+    this.parts, {
     required this.x,
     required this.width,
     required this.open,
@@ -272,13 +260,13 @@ class SteelLatch extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     final rect = Offset.zero & size;
     final name = size.height > 90 ? 'slot96' : 'slot84';
-    Machined.strip(canvas, name, rect);
+    parts.strip(canvas, name, rect);
     if (open > 0) {
       canvas.save();
       canvas.clipRRect(
         _shutter(x + (width - size.height + 12) / 2, size.height),
       );
-      Machined.strip(
+      parts.strip(
         canvas,
         '${name}on',
         rect,
@@ -367,7 +355,7 @@ class SteelLatch extends CustomPainter {
       BlendMode.srcATop,
     );
     if (long > 0) {
-      Machined.strip(
+      parts.strip(
         canvas,
         size.height > 90 ? 'pill84' : 'pill72',
         body,
@@ -377,7 +365,7 @@ class SteelLatch extends CustomPainter {
       );
     }
     if (long < 1) {
-      Machined.draw(
+      parts.draw(
         canvas,
         'knob',
         Rect.fromCenter(
@@ -399,7 +387,9 @@ class SteelLatch extends CustomPainter {
 
 /// One of a few: a metal key that slides over printed options.
 class SteelChoice extends CustomPainter {
-  const SteelChoice({
+  final Machined parts;
+  const SteelChoice(
+    this.parts, {
     required this.x,
     required this.width,
     required this.shown,
@@ -411,9 +401,9 @@ class SteelChoice extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final rect = Offset.zero & size;
-    Machined.strip(canvas, 'slot58', rect);
+    parts.strip(canvas, 'slot58', rect);
     if (shown > .02) {
-      Machined.strip(
+      parts.strip(
         canvas,
         'pill50',
         Rect.fromCenter(
@@ -448,7 +438,8 @@ class SteelChoice extends CustomPainter {
 
 /// A small slide switch. The signal colour shows when it is on.
 class SteelRocker extends CustomPainter {
-  const SteelRocker(this.pose);
+  final Machined parts;
+  const SteelRocker(this.parts, this.pose);
   final GlassPose pose;
 
   @override
@@ -456,11 +447,11 @@ class SteelRocker extends CustomPainter {
     final rect = Offset.zero & size;
     final on = pose.position.clamp(0.0, 1.0);
     final x = 16 + 22 * on;
-    Machined.draw(canvas, 'slot32', rect);
+    parts.draw(canvas, 'slot32', rect);
     if (on > 0) {
       canvas.save();
       canvas.clipRRect(_shutter(x, size.height));
-      Machined.draw(
+      parts.draw(
         canvas,
         'slot32on',
         rect,
@@ -470,7 +461,7 @@ class SteelRocker extends CustomPainter {
       );
       canvas.restore();
     }
-    Machined.draw(
+    parts.draw(
       canvas,
       'knob26',
       Rect.fromCenter(center: Offset(x, 16), width: 26, height: 26),
@@ -483,12 +474,13 @@ class SteelRocker extends CustomPainter {
 
 /// The engraved scooter, 372 by 318 dp at full size.
 class SteelScooter extends CustomPainter {
-  const SteelScooter();
+  final Machined parts;
+  const SteelScooter(this.parts);
   static const size = Size(372, 318);
 
   @override
   void paint(Canvas canvas, Size size) =>
-      Machined.draw(canvas, 'scooter', Offset.zero & size);
+      parts.draw(canvas, 'scooter', Offset.zero & size);
 
   @override
   bool shouldRepaint(SteelScooter old) => false;

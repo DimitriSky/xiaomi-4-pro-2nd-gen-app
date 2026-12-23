@@ -4,8 +4,7 @@ import 'appearance.dart';
 import 'feedback.dart';
 import 'glass.dart';
 import 'glass_motion.dart';
-import 'glass2/slab.dart';
-import 'instrument/parts.dart';
+import 'controls/slab.dart';
 
 /// Each route owns its backdrop, including during a platform push or swipe back.
 class AppScaffold extends StatelessWidget {
@@ -29,28 +28,7 @@ class AppScaffold extends StatelessWidget {
       body: body,
     );
     if (!finish.glass) return scaffold;
-    if (finish.steel) {
-      return CustomPaint(painter: const SteelPlate(), child: scaffold);
-    }
-    if (finish.v2) {
-      return DecoratedBox(
-        decoration: BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topCenter,
-            end: Alignment.bottomCenter,
-            colors: finish.day
-                ? [const Color(0xffeff3f2), finish.base, finish.floor]
-                : [
-                    const Color(0xff05080a),
-                    const Color(0xff0a1215),
-                    finish.floor,
-                  ],
-            stops: const [0, .62, 1],
-          ),
-        ),
-        child: scaffold,
-      );
-    }
+    if (finish.v2) return finish.skin!.background(context, scaffold);
     return CustomPaint(painter: _Backdrop(finish.day), child: scaffold);
   }
 }

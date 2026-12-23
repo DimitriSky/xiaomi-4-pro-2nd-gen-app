@@ -8,10 +8,10 @@ import 'appearance.dart';
 import 'feedback.dart';
 import 'glass.dart';
 import 'glass_motion.dart';
-import 'glass2/picker.dart';
-import 'glass2/dashboard.dart';
-import 'glass2/look.dart';
-import 'glass2/options.dart';
+import 'controls/picker.dart';
+import 'controls/dashboard.dart';
+import 'controls/look.dart';
+import 'controls/options.dart';
 import 'readings.dart';
 import 'scooter.dart';
 import 'surfaces.dart';
@@ -74,6 +74,9 @@ class _DashboardSettingsState extends State<DashboardSettings> {
         ),
       );
     } catch (_) {
+      if (current == revision && mounted) {
+        setState(() => finish = widget.dashboard.preferences.finish);
+      }
       if (current == revision && messenger.mounted) {
         messenger.showSnackBar(
           const SnackBar(
@@ -181,7 +184,7 @@ class _DashboardSettingsState extends State<DashboardSettings> {
   @override
   Widget build(BuildContext context) {
     final d = widget.dashboard;
-    final v2 = context.finish.v2, steel = context.finish.steel;
+    final v2 = context.finish.v2;
     return AppScaffold(
       title: 'Settings',
       body: SafeArea(
@@ -236,17 +239,13 @@ class _DashboardSettingsState extends State<DashboardSettings> {
                 ...padded([
                   const SizedBox(height: 12),
                   group([
-                    // Glass v2 has one latch, so there is nothing to switch off.
                     if (!v2) toggle('Glass controls', glass, (v) => glass = v),
-                    // Metal has no resting light. The pilot lamp is the status.
-                    if (!steel) ...[
+                    if (context.finish.skin?.hasRestingLight ?? true) ...[
                       toggle(
                         v2 ? 'Light on Lock' : 'Blue light on Lock',
                         lockLight,
                         (v) => lockLight = v,
-                        color: v2
-                            ? Glow.of(true, context.finish.day)
-                            : lockBlue,
+                        color: v2 ? context.finish.skin!.light(true) : lockBlue,
                         enabled: glass || v2,
                       ),
                       toggle(
@@ -254,7 +253,7 @@ class _DashboardSettingsState extends State<DashboardSettings> {
                         unlockLight,
                         (v) => unlockLight = v,
                         color: v2
-                            ? Glow.of(false, context.finish.day)
+                            ? context.finish.skin!.light(false)
                             : unlockGreen,
                         enabled: glass || v2,
                       ),
@@ -544,13 +543,7 @@ class _ThemeSelector extends StatelessWidget {
   const _ThemeSelector({required this.value, required this.onChanged});
   final Finish value;
   final ValueChanged<Finish> onChanged;
-  static const _options = [
-    Finish.night2,
-    Finish.instrument,
-    Finish.dark,
-    Finish.light,
-    Finish.original,
-  ];
+  static final _options = Finish.legacyOptions;
   @override
   Widget build(BuildContext context) {
     final f = context.finish;

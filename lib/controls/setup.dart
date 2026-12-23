@@ -8,9 +8,7 @@ import '../protocol.dart';
 import '../scooter.dart';
 import 'latch.dart';
 import 'look.dart';
-import '../instrument/parts.dart';
 import 'slab.dart';
-import 'stage.dart';
 
 /// Shared page frame for the key screens.
 class _KeyPage extends StatelessWidget {
@@ -161,7 +159,7 @@ class KeyForm extends StatelessWidget {
           padding: const EdgeInsets.only(top: 14),
           child: Slab(
             radius: 22,
-            tint: Glow.alarm,
+            tint: f.skin!.alarm,
             energy: 1.4,
             lamp: const Offset(.05, 20),
             padding: const EdgeInsets.fromLTRB(18, 14, 18, 14),
@@ -205,7 +203,7 @@ class KeyForm extends StatelessWidget {
   }
 }
 
-/// The saved key as an object: your scooter, cast in glass, in its last state.
+/// The saved key shows the scooter in its last known state.
 class _KeyCard extends StatelessWidget {
   const _KeyCard(this.d);
   final Dashboard d;
@@ -213,10 +211,9 @@ class _KeyCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final f = context.finish;
-    final unlocked = d.data?.locked == false;
     return Slab(
       radius: 30,
-      tint: Glow.of(d.data?.locked, f.day),
+      tint: f.skin!.light(d.data?.locked),
       energy: 1.2,
       lamp: const Offset(.8, 40),
       child: ClipRRect(
@@ -225,28 +222,7 @@ class _KeyCard extends StatelessWidget {
           constraints: const BoxConstraints(minHeight: 200),
           child: Stack(
             children: [
-              if (f.steel)
-                const Positioned(
-                  right: 0,
-                  bottom: 6,
-                  width: 200,
-                  height: 200 * 318 / 372,
-                  child: CustomPaint(painter: SteelScooter()),
-                )
-              else
-                Positioned(
-                  right: -2,
-                  top: 2,
-                  width: 166,
-                  height: 166 * 480 / 390,
-                  child: ExcludeSemantics(
-                    child: StagePicture(
-                      day: f.day,
-                      unlocked: unlocked,
-                      battery: d.data?.battery,
-                    ),
-                  ),
-                ),
+              f.skin!.keyPicture(context, d),
               Padding(
                 padding: const EdgeInsets.fromLTRB(20, 20, 20, 18),
                 child: FractionallySizedBox(

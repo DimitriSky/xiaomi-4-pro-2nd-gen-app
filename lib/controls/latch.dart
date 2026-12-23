@@ -8,7 +8,6 @@ import 'package:flutter/material.dart';
 import '../appearance.dart';
 import '../feedback.dart';
 import '../glass_motion.dart';
-import '../instrument/parts.dart';
 import 'look.dart';
 
 /// The channel height. The wide latch has the proportions of the first glass
@@ -55,7 +54,6 @@ class Latch extends StatefulWidget {
 class LatchState extends State<Latch> with TickerProviderStateMixin {
   static const threshold = .7;
   static const _inset = 6.0;
-  final _shader = Glass2.instance?.latch.fragmentShader();
   final _feedback = SlideFeedback();
   final _label = Inscription();
   late final _flash = AnimationController(
@@ -119,7 +117,6 @@ class LatchState extends State<Latch> with TickerProviderStateMixin {
     _flash.dispose();
     _swap.dispose();
     _label.dispose();
-    _shader?.dispose();
     super.dispose();
   }
 
@@ -216,8 +213,7 @@ class LatchState extends State<Latch> with TickerProviderStateMixin {
 
   @override
   Widget build(BuildContext context) {
-    final f = context.finish;
-    final day = f.day;
+    final skin = context.finish.skin!;
     final still = MediaQuery.disableAnimationsOf(context);
     final action = widget.busy
         ? widget.stage ?? 'Please wait…'
@@ -230,12 +226,13 @@ class LatchState extends State<Latch> with TickerProviderStateMixin {
       button: true,
       enabled: !widget.busy,
       label: widget.preview ? 'Practice: $action' : action,
+      // Accessibility taps follow the same rule as pointer taps.
       onTap: widget.busy
           ? null
           : searching
           ? widget.onReconnect
           : widget.locked!
-          ? _unlock
+          ? null
           : _lock,
       excludeSemantics: true,
       child: SizedBox(
@@ -265,8 +262,8 @@ class LatchState extends State<Latch> with TickerProviderStateMixin {
                     : _request == false;
                 final light = _LatchLight(
                   // Connecting is neutral. Warm light always means unlocking.
-                  from: Glow.of(searching || !toWarm, day),
-                  hint: Glow.of(searching || !toWarm, day),
+                  from: skin.light(searching || !toWarm),
+                  hint: skin.light(searching || !toWarm),
                   trail: searching
                       ? 0
                       : widget.busy
@@ -356,27 +353,7 @@ class LatchState extends State<Latch> with TickerProviderStateMixin {
     final f = context.finish;
     final spread = pose.fill;
     final wide = widget.wideHandle;
-    final speed = (pose.speed * .03).clamp(0.0, .18);
     final press = pose.press * (open ? .25 : 1);
-    final squash = 1 + .05 * press - speed * .5;
-    final w = ui.lerpDouble(
-      handle.width *
-          (wide ? 1 + .018 * press + speed * .45 : 1 + .05 * press + speed),
-      size.width - 2 * _inset,
-      spread,
-    )!;
-    final h = handle.height * squash;
-    final x = ui.lerpDouble(
-      _inset + handle.width / 2 + travel * pose.position,
-      size.width / 2,
-      spread,
-    )!;
-    // Metal does not give. The knob stops at the ends of its slot.
-    final knob = ui.lerpDouble(
-      _inset + handle.width / 2 + travel * pose.position.clamp(0.0, 1.0),
-      size.width / 2,
-      spread,
-    )!;
     final fade = (_swap.value * 2 - 1).abs();
     final slid = _request == null ? _slide : 0.0;
     final left = (_request ?? widget.locked) != false;
@@ -399,77 +376,42 @@ class LatchState extends State<Latch> with TickerProviderStateMixin {
     final flash = _flash.isAnimating
         ? Curves.easeOut.transform(1 - _flash.value)
         : 0.0;
-    final flashColor = Glow.of(widget.locked, f.day);
+    final art = f.skin!.latch(context, (
+      size: size,
+      handle: handle,
+      inset: _inset,
+      travel: travel,
+      pose: pose,
+      wide: wide,
+      searching: searching,
+      locked: widget.locked,
+      target: _request ?? widget.locked,
+      label: _label.image!,
+      fade: fade,
+      slid: slid,
+      flash: flash,
+      phase: widget.busy ? (pose.phase / (math.pi * 2.6)) % 1 : -1.0,
+      press: press,
+      light: light.from,
+      hint: light.hint,
+      glow: light.glow,
+      trail: trail,
+    ));
     return Stack(
       clipBehavior: Clip.none,
       children: [
-        if (flash > 0 && !f.steel)
+        if (art.halo != null)
           Positioned.fill(
             left: -40,
             top: -40,
             right: -40,
             bottom: -40,
-            child: IgnorePointer(
-              child: CustomPaint(painter: LatchHalo(flash, flashColor, f.day)),
-            ),
+            child: IgnorePointer(child: CustomPaint(painter: art.halo)),
           ),
-        Positioned.fill(
-          child: CustomPaint(
-            painter: f.steel
-                ? SteelLatch(
-                    x: knob,
-                    width: ui.lerpDouble(
-                      handle.width,
-                      size.width - 2 * _inset,
-                      spread,
-                    )!,
-                    // Nothing is known to be on until the scooter says so.
-                    open: widget.locked == null || (searching && spread > 0)
-                        ? 0
-                        : spread > 0
-                        ? spread
-                        : pose.position * 14,
-                    label: _label.image,
-                    ink: fade * (1 - spread),
-                    flash: widget.locked == false ? flash : 0,
-                    phase: widget.busy
-                        ? (pose.phase / (math.pi * 2.6)) % 1
-                        : -1,
-                    press: press,
-                  )
-                : _LatchPainter(
-                    shader: _shader,
-                    label: _label.image ?? Glass2.instance?.blank,
-                    finish: f,
-                    values: [
-                      size.width,
-                      size.height,
-                      x,
-                      size.height / 2 + 1.5 * press,
-                      w,
-                      h,
-                      f.day ? 1 : 0,
-                      ...rgb(flash > 0 ? flashColor : light.from),
-                      ...rgb(light.hint),
-                      flash > 0 ? math.max(trail, flash) : trail,
-                      (_request ?? widget.locked) == true && slid == 0 ? 1 : 0,
-                      light.glow,
-                      widget.busy ? (pose.phase / (math.pi * 2.6)) % 1 : -1,
-                      fade * (1 - spread) * (1 - .7 * slid),
-                      pose.lamp.dx,
-                      pose.lamp.dy,
-                      pose.power,
-                      flash,
-                      0,
-                      // The large Lock button counts as wide until it has shrunk.
-                      wide ? 1 : spread,
-                    ],
-                  ),
-          ),
-        ),
+        Positioned.fill(child: art.track),
         if (spread < 1)
           Positioned(
-            left: (f.steel ? knob : x) - 13,
+            left: art.center - 13,
             top: size.height / 2 - 14 + 1.5 * press,
             child: IgnorePointer(
               child: Opacity(
@@ -595,72 +537,6 @@ class _LatchTween extends Tween<_LatchLight> {
   );
 }
 
-class _LatchPainter extends CustomPainter {
-  const _LatchPainter({
-    required this.shader,
-    required this.label,
-    required this.finish,
-    required this.values,
-  });
-  final ui.FragmentShader? shader;
-  final ui.Image? label;
-  final Finish finish;
-  final List<double> values;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final rect = Offset.zero & size;
-    if (shader == null || label == null) {
-      canvas.drawRRect(
-        RRect.fromRectAndRadius(rect, Radius.circular(size.height / 2)),
-        Paint()..color = finish.surface,
-      );
-      return;
-    }
-    shader!
-      ..floats(values)
-      ..setImageSampler(0, label!);
-    canvas.drawRect(rect, Paint()..shader = shader);
-  }
-
-  @override
-  bool shouldRepaint(_LatchPainter old) => true;
-}
-
-/// Light leaving the latch after the scooter confirms.
-class LatchHalo extends CustomPainter {
-  const LatchHalo(this.power, this.color, this.day);
-  final double power;
-  final Color color;
-  final bool day;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final track = (Offset.zero & size).deflate(40);
-    final pill = RRect.fromRectAndRadius(
-      track,
-      Radius.circular(track.height / 2),
-    );
-    final p = Paint()..style = PaintingStyle.stroke;
-    for (final (width, blur, alpha) in [
-      (26.0, 20.0, .55),
-      (9.0, 7.0, .60),
-      (1.5, 0.0, .90),
-    ]) {
-      p
-        ..strokeWidth = width
-        ..maskFilter = blur == 0
-            ? null
-            : MaskFilter.blur(BlurStyle.normal, blur)
-        ..color = color.withValues(alpha: alpha * power * (day ? .7 : 1));
-      canvas.drawRRect(pill, p);
-    }
-  }
-
-  @override
-  bool shouldRepaint(LatchHalo old) => old.power != power || old.color != color;
-}
-
 /// A shackle that lifts and turns as the lens travels.
 class Padlock extends CustomPainter {
   const Padlock(this.open, this.color);
@@ -721,7 +597,7 @@ class Inscription {
     double fontSize = 17,
   }) {
     final key = [size, scaler, fontSize, ...marks];
-    if (listEquals(_key, key) || Glass2.instance == null) return;
+    if (listEquals(_key, key)) return;
     _key = key;
     image?.dispose();
     const density = 3.0;
@@ -801,7 +677,6 @@ class Choice<T> extends StatefulWidget {
 
 class _ChoiceState<T> extends State<Choice<T>> {
   static const _inset = 4.0;
-  final _shader = Glass2.instance?.latch.fragmentShader();
   final _label = Inscription();
   double? _held; // lens position while a finger moves it
 
@@ -810,7 +685,6 @@ class _ChoiceState<T> extends State<Choice<T>> {
   @override
   void dispose() {
     _label.dispose();
-    _shader?.dispose();
     super.dispose();
   }
 
@@ -868,59 +742,17 @@ class _ChoiceState<T> extends State<Choice<T>> {
             // With nothing chosen yet, the lens stays out of the way.
             fill: _index < 0 ? 0 : 1,
             builder: (pose) {
-              final speed = (pose.speed * .02).clamp(0.0, .09);
-              final w = cell * (1 + .02 * pose.press + speed);
-              final h =
-                  (size.height - 2 * _inset) *
-                  (1 + .05 * pose.press - speed) *
-                  pose.fill;
-              return CustomPaint(
-                size: size,
-                painter: f.steel
-                    ? SteelChoice(
-                        x:
-                            _inset +
-                            1 +
-                            cell * (.5 + pose.position.clamp(0.0, n - 1.0)) -
-                            (pose.position / math.max(1, n - 1)).clamp(
-                                  0.0,
-                                  1.0,
-                                ) *
-                                2,
-                        width: cell - 2,
-                        shown: pose.fill,
-                        label: _label.image,
-                      )
-                    : _LatchPainter(
-                        shader: _shader,
-                        label: _label.image ?? Glass2.instance?.blank,
-                        finish: f,
-                        values: [
-                          size.width,
-                          size.height,
-                          pose.fill < .05
-                              ? -999
-                              : _inset + cell * (.5 + pose.position),
-                          size.height / 2,
-                          w * pose.fill,
-                          h,
-                          f.day ? 1 : 0,
-                          ...rgb(Glow.of(true, f.day)),
-                          ...rgb(Glow.of(true, f.day)),
-                          0,
-                          0,
-                          .25,
-                          -1,
-                          1,
-                          pose.lamp.dx,
-                          pose.lamp.dy,
-                          pose.power,
-                          0,
-                          1,
-                          1,
-                        ],
-                      ),
-                child: Row(
+              return f.skin!.choice(
+                context,
+                (
+                  size: size,
+                  pose: pose,
+                  inset: _inset,
+                  cell: cell,
+                  count: n,
+                  label: _label.image!,
+                ),
+                Row(
                   children: [
                     for (final (i, (_, text, _)) in widget.options.indexed)
                       Expanded(
