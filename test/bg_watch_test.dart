@@ -1328,6 +1328,23 @@ void main() {
       expect(d.monitoring, isTrue);
       expect(n.running, isTrue);
       expect(d.autoConnectActive, isTrue);
+      expect(n.notices.last.status, 'searching');
+      expect(n.notices.last.charging, isFalse);
+      expect(n.notices.last.locked, isNull);
+
+      // Saving a preference while searching must not be killed by stale charging state.
+      await d.savePreferences(
+        Preferences(
+          finish: Finish.night2,
+          alerts: true,
+          stayConnectedWhenLocked: true,
+          autoConnectInBackground: true,
+          autoConnectMinutes: 60,
+        ),
+      );
+      expect(d.monitoring, isTrue);
+      expect(d.autoConnectActive, isTrue);
+      expect(d.lockWatchActive, isFalse);
 
       // Minimize while walking to scooter -> scooter powers on unplugged -> connects!
       d.background();

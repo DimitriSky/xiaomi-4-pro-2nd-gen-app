@@ -373,6 +373,7 @@ class Dashboard extends ChangeNotifier {
   bool _parkExpired = false;
   bool _autoConnectExpired = false;
   bool _connecting = false;
+  bool _sessionLive = false;
   DateTime? autoConnectUntil;
   Timer? _parkExpiryTimer, _autoConnectExpiryTimer, _reconnectTimer;
   int _reconnectAttempts = 0;
@@ -393,16 +394,17 @@ class Dashboard extends ChangeNotifier {
       _outOfRangeSince != null &&
       _now().difference(_outOfRangeSince!) >= _maxOutOfRangeDuration;
 
-  bool get _activelyCharging =>
-      (_warm != null || monitoring) && stats.charging == true;
+  bool get _activelyCharging => _sessionLive && stats.charging == true;
 
   bool get _chargeWatchWanted =>
+      _sessionLive &&
       preferences.alerts &&
       stats.charging == true &&
       data?.battery != null &&
       data!.battery! < ChargeAlert.threshold;
 
   bool get _lockWatchWanted =>
+      _sessionLive &&
       preferences.stayConnectedWhenLocked &&
       data?.locked == true &&
       !_parkExpired &&
@@ -455,7 +457,8 @@ class Dashboard extends ChangeNotifier {
 
   void _armParkTimerIfNeeded({bool reset = false}) {
     if (reset) _parkExpired = false;
-    if (!preferences.stayConnectedWhenLocked ||
+    if (!_sessionLive ||
+        !preferences.stayConnectedWhenLocked ||
         data?.locked != true ||
         _userDisconnected ||
         _parkExpired ||
@@ -555,9 +558,9 @@ class Dashboard extends ChangeNotifier {
     final lockActive = _lockWatchWanted;
     final chargeActive = _chargeWatchWanted;
     final autoActive = _autoConnectWanted;
-    final bat = data?.battery;
-    final km = range;
-    final seen = updated;
+    final bat = _sessionLive ? data?.battery : null;
+    final km = _sessionLive ? range : null;
+    final seen = _sessionLive ? updated : null;
     final leftMin = lockActive
         ? _lockMinutesRemaining()
         : (autoActive ? _autoConnectMinutesRemaining() : null);
@@ -648,8 +651,8 @@ class Dashboard extends ChangeNotifier {
       title: title,
       text: parts.join(' · '),
       status: statusKey,
-      locked: data?.locked,
-      charging: stats.charging == true,
+      locked: _sessionLive ? data?.locked : null,
+      charging: _activelyCharging,
       battery: bat,
       rangeLabel: rangeLabel,
       timeLeftLabel: timeLeftLabel,
@@ -771,7 +774,7 @@ class Dashboard extends ChangeNotifier {
         ? WatchPhase.connected
         : (_connecting
               ? WatchPhase.reconnecting
-              : (data == null && _autoConnectWanted
+              : (!_sessionLive && _autoConnectWanted
                     ? WatchPhase.searching
                     : WatchPhase.outOfRange));
     final notice = _buildNotice();
@@ -822,6 +825,7 @@ class Dashboard extends ChangeNotifier {
     _reconnectAttempts = 0;
     _outOfRangeSince = null;
     _connecting = false;
+    _sessionLive = false;
     watchPhase = WatchPhase.off;
     _lastNotice = null;
     if (monitoring) unawaited(notifications.stop());
@@ -1073,11 +1077,11 @@ class Dashboard extends ChangeNotifier {
       if (monitoring && _shouldKeepAlive && !foreground && !busy) {
         // A timer cancelled by resume or a manual attempt is not a failed scan.
         _reconnectAttempts++;
-        watchPhase = data == null && _autoConnectWanted
+        watchPhase = !_sessionLive && _autoConnectWanted
             ? WatchPhase.searching
             : WatchPhase.outOfRange;
         _outOfRangeSince ??= _now();
-        error = data == null && _autoConnectWanted
+        error = !_sessionLive && _autoConnectWanted
             ? 'Looking for your scooter in the background…'
             : 'Out of range. Reconnecting when nearby…';
         await _syncWatch(canStart: false);
@@ -1112,6 +1116,7 @@ class Dashboard extends ChangeNotifier {
   ];
 
   void _publish(bool locked, Map<Field, List<int>?> values) {
+    _sessionLive = true;
     data = (
       locked: locked,
       battery: singleByte(values[Field.battery], max: 100),
@@ -1253,10 +1258,10 @@ class Dashboard extends ChangeNotifier {
         _schedulePoll();
       } else if (_shouldKeepAlive) {
         _outOfRangeSince ??= _now();
-        watchPhase = data == null && _autoConnectWanted
+        watchPhase = !_sessionLive && _autoConnectWanted
             ? WatchPhase.searching
             : WatchPhase.outOfRange;
-        error = data == null && _autoConnectWanted
+        error = !_sessionLive && _autoConnectWanted
             ? 'Looking for your scooter in the background…'
             : 'Out of range. Reconnecting when nearby…';
         unawaited(_syncWatch(canStart: false));
@@ -1384,6 +1389,7 @@ class Dashboard extends ChangeNotifier {
       _userDisconnected = false;
       _parkExpired = false;
       _autoConnectExpired = false;
+      _sessionLive = false;
       _outOfRangeSince = null;
       stats = const ChargeStats();
       data = null;
@@ -1634,6 +1640,7 @@ class Dashboard extends ChangeNotifier {
       }
       if (_disposed || _userDisconnected || (!active() && !sent)) return;
       verified = true;
+      _sessionLive = true;
       _reconnectAttempts = 0;
       _outOfRangeSince = null;
       if (!reused) _parkExpired = false;
@@ -1666,12 +1673,12 @@ class Dashboard extends ChangeNotifier {
           readOnly &&
           monitoring &&
           _shouldKeepAlive &&
-          (data != null || _autoConnectWanted)) {
-        watchPhase = data == null && _autoConnectWanted
+          (_sessionLive || _autoConnectWanted)) {
+        watchPhase = !_sessionLive && _autoConnectWanted
             ? WatchPhase.searching
             : WatchPhase.outOfRange;
         _outOfRangeSince ??= _now();
-        error = data == null && _autoConnectWanted
+        error = !_sessionLive && _autoConnectWanted
             ? 'Looking for your scooter in the background…'
             : 'Out of range. Reconnecting when nearby…';
         await _syncWatch(canStart: foreground);
@@ -1714,7 +1721,7 @@ class Dashboard extends ChangeNotifier {
             _reconnecting == null &&
             _reconnectTimer == null) {
           _outOfRangeSince ??= _now();
-          watchPhase = data == null && _autoConnectWanted
+          watchPhase = !_sessionLive && _autoConnectWanted
               ? WatchPhase.searching
               : WatchPhase.outOfRange;
           await _syncWatch(canStart: false);
