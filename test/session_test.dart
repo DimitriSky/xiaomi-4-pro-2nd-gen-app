@@ -207,14 +207,11 @@ class FakeRadio extends Radio {
   String? lastTargetMac;
 
   @override
-  Future<String> find(
-    String? expected,
-    Future<String?> Function(List<String>) select,
-  ) async {
+  Future<DiscoveredScooter> findScooter(ScanRequest request) async {
     scans++;
-    lastExpectedId = expected;
-    lastTargetMac = targetMac;
-    return 'local-test-1234';
+    lastExpectedId = request.expectedId;
+    lastTargetMac = request.expectedMac;
+    return const DiscoveredScooter(id: 'local-test-1234');
   }
 
   @override
@@ -468,10 +465,8 @@ class _TwoStepRadio extends Radio {
   final Link Function() onConnect;
 
   @override
-  Future<String> find(
-    String? expected,
-    Future<String?> Function(List<String>) select,
-  ) async => 'local-test-1234';
+  Future<DiscoveredScooter> findScooter(ScanRequest request) async =>
+      const DiscoveredScooter(id: 'local-test-1234');
 
   @override
   Future<Link> connect(String id) async => onConnect();

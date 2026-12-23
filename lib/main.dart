@@ -136,7 +136,6 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
         setState(() => brandReplay++);
       }
       if (d.paired &&
-          !d.busy &&
           (_settingsOpen || ModalRoute.of(context)?.isCurrent == true)) {
         unawaited(d.checkOnResume());
       }

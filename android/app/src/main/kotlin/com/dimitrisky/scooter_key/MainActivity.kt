@@ -19,6 +19,7 @@ import android.service.quicksettings.TileService
 import android.widget.RemoteViews
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodChannel
 
 // Shortcuts can open the dashboard only. No external intent can actuate the motor.
@@ -31,6 +32,7 @@ internal fun Context.shortcut() = PendingIntent.getActivity(
 )
 
 class MainActivity : FlutterActivity() {
+    private val backgroundScan by lazy { BackgroundScan(applicationContext) }
     private var oauthChannel: MethodChannel? = null
     private var chargeChannel: MethodChannel? = null
     private var tactileFeedback: TactileFeedback? = null
@@ -50,6 +52,7 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
+        backgroundScan.stop()
         ChargeMonitorService.onDisconnectRequested = null
         stopWatchService()
         tactileFeedback?.dispose()
@@ -62,6 +65,8 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        EventChannel(flutterEngine.dartExecutor.binaryMessenger, "scooter/backgroundScan")
+            .setStreamHandler(backgroundScan)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "scooter/widget")
             .setMethodCallHandler { call, result ->
                 if (call.method == "update") {

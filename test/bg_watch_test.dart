@@ -69,43 +69,31 @@ class ScriptedRadio extends Radio {
   Completer<void>? holdBgScan;
   Completer<void>? holdConnect;
   Completer<void>? connectStarted;
-  Completer<void>? _bgCancel;
 
   @override
-  void cancelScan() {
-    cancelCalls++;
-    final c = _bgCancel;
-    if (c != null && !c.isCompleted) c.complete();
-  }
-
-  @override
-  Future<String> find(
-    String? expected,
-    Future<String?> Function(List<String>) select,
-  ) async {
-    fgScans++;
-    if (failNextFgScans > 0) {
-      failNextFgScans--;
-      throw const Trouble('Scooter not found.');
+  Future<DiscoveredScooter> findScooter(ScanRequest request) async {
+    if (!request.background) {
+      fgScans++;
+      if (failNextFgScans > 0) {
+        failNextFgScans--;
+        throw const Trouble('Scooter not found.');
+      }
+      return const DiscoveredScooter(id: 'local-test-1234');
     }
-    return 'local-test-1234';
-  }
-
-  @override
-  Future<String> findInBackground(String? expected) async {
     bgScans++;
     if (holdBgScan != null) {
-      _bgCancel = Completer<void>();
-      await Future.any([holdBgScan!.future, _bgCancel!.future]);
-      if (_bgCancel!.isCompleted) {
-        throw const Trouble('Scan cancelled.');
+      try {
+        await request.token.untilCancelled(holdBgScan!.future);
+      } on ScanCancelled {
+        cancelCalls++;
+        rethrow;
       }
     }
     if (failNextBgScans > 0) {
       failNextBgScans--;
       throw const Trouble('Scooter not found.');
     }
-    return 'local-test-1234';
+    return const DiscoveredScooter(id: 'local-test-1234');
   }
 
   @override

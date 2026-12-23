@@ -8,7 +8,7 @@ import 'dart:typed_data';
 import 'package:flutter/foundation.dart' show listEquals, debugPrint;
 import 'package:pointycastle/export.dart';
 
-// Opt-in diagnostic builds record durations only, never identifiers or frames.
+// Opt-in diagnostic builds record timings and scan counts, never identifiers or frames.
 void bleTiming(String event) {
   if (const bool.fromEnvironment('BLE_TIMINGS')) debugPrint('SKtiming $event');
 }

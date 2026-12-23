@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:scooter_key/bluetooth.dart' show ScanRequest, DiscoveredScooter;
 import 'package:scooter_key/charging.dart';
 import 'package:scooter_key/appearance.dart';
 import 'package:scooter_key/feedback.dart';
@@ -29,12 +30,9 @@ class ReconnectRadio extends FakeRadio {
 class PausedScanRadio extends ReconnectRadio {
   final discovered = Completer<void>();
   @override
-  Future<String> find(
-    String? expected,
-    Future<String?> Function(List<String>) select,
-  ) async {
-    final id = await super.find(expected, select);
-    if (scans == 2) await discovered.future;
+  Future<DiscoveredScooter> findScooter(ScanRequest request) async {
+    final id = await super.findScooter(request);
+    if (scans == 2) await request.token.untilCancelled(discovered.future);
     return id;
   }
 }

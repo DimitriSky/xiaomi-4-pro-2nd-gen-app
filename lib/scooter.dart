@@ -279,11 +279,10 @@ class Dashboard extends ChangeNotifier {
     );
   }
   static const _defaultReconnectDelays = [
-    Duration(seconds: 2),
-    Duration(seconds: 5),
     Duration(seconds: 10),
     Duration(seconds: 15),
-    Duration(seconds: 20),
+    Duration(seconds: 25),
+    Duration(seconds: 45),
   ];
   final ChargeNotifications notifications;
   final DateTime Function() _clock;
@@ -334,10 +333,7 @@ class Dashboard extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     notifications.attachDisconnectHandler(null);
-    _endGrace();
-    _pollTimer?.cancel();
-    _parkExpiryTimer?.cancel();
-    _cancelReconnect();
+    unawaited(release());
     _assets?.dispose();
     appearance.dispose();
     super.dispose();
@@ -357,6 +353,10 @@ class Dashboard extends ChangeNotifier {
   int _reconnectAttempts = 0;
   int _watchSeq = 0;
   Future<void>? _reconnecting;
+  ScanToken? _backgroundScan;
+  ScanToken? _foregroundScan;
+  Completer<void>? _readDone;
+  bool _forgetting = false;
   WatchNotice? _lastNotice;
   double? get range =>
       data?.range == null ? null : data!.range! / preferences.divider;
@@ -621,7 +621,7 @@ class Dashboard extends ChangeNotifier {
   void _cancelReconnect() {
     _reconnectTimer?.cancel();
     _reconnectTimer = null;
-    radio.cancelScan();
+    _backgroundScan?.cancel();
   }
 
   void _stopMonitoring() {
@@ -663,14 +663,21 @@ class Dashboard extends ChangeNotifier {
 
   void _endGrace() {
     _backgroundRelease?.cancel();
+    _backgroundRelease = null;
     _readResume?.complete();
     _readResume = null;
   }
 
   Future<void>? _polling;
   Future<void> _closing = Future.value();
-  Future<void> release({bool keepWatch = false}) {
+  Future<void> release() {
+    _foregroundScan?.cancel();
     _endGrace();
+    return _releaseLink();
+  }
+
+  // Opening a fresh link must not interrupt the operation that requested it.
+  Future<void> _releaseLink({bool keepWatch = false}) {
     _pollTimer?.cancel();
     if (!keepWatch) {
       _stopMonitoring();
@@ -737,7 +744,6 @@ class Dashboard extends ChangeNotifier {
       }
       if (wait > remaining) wait = remaining;
     }
-    _reconnectAttempts++;
     _reconnectTimer = Timer(wait, () {
       _reconnectTimer = null;
       unawaited(_attemptBackgroundReconnect());
@@ -765,18 +771,31 @@ class Dashboard extends ChangeNotifier {
       notifyListeners();
       return;
     }
-    final task = _runBackgroundReconnect();
+    final token = _backgroundScan = ScanToken();
+    final task = _runBackgroundReconnect(token);
     _reconnecting = task;
     try {
       await task;
     } finally {
-      if (identical(_reconnecting, task)) _reconnecting = null;
+      if (identical(_reconnecting, task)) {
+        _reconnecting = null;
+        _backgroundScan = null;
+        if (!_disposed &&
+            !foreground &&
+            monitoring &&
+            !busy &&
+            _warm == null &&
+            _reconnectTimer == null) {
+          _scheduleReconnect();
+        }
+      }
     }
   }
 
-  Future<void> _runBackgroundReconnect() async {
+  Future<void> _runBackgroundReconnect(ScanToken token) async {
     final generation = _generation;
     bool stillValid() =>
+        !token.cancelled &&
         !_disposed &&
         !foreground &&
         generation == _generation &&
@@ -793,23 +812,23 @@ class Dashboard extends ChangeNotifier {
         _stopMonitoring();
         return;
       }
-      final targetMac = profile.mac ?? normalizeMac(profile.id);
-      radio
-        ..targetMac = targetMac
-        ..lastDiscovered = null
-        ..selectDiscovered = null;
-      final String foundId;
-      try {
-        foundId = await radio.findInBackground(profile.id);
-      } finally {
-        radio.targetMac = null;
-      }
+      final found = await radio.findScooter(
+        ScanRequest(
+          token: token,
+          background: true,
+          expectedId: profile.id,
+          expectedMac: profile.mac,
+          beforeStart: () async {
+            if (!stillValid()) throw const ScanCancelled();
+          },
+        ),
+      );
       if (!stillValid()) return;
       _connecting = true;
       watchPhase = WatchPhase.reconnecting;
       unawaited(_syncWatch(canStart: false));
       notifyListeners();
-      link = await radio.connect(foundId);
+      link = await radio.connect(found.id);
       if (!stillValid()) return;
       final session = Session(link);
       await session.authenticate(owner);
@@ -847,11 +866,10 @@ class Dashboard extends ChangeNotifier {
       if (!_disposed) notifyListeners();
     } catch (_) {
       _connecting = false;
-      if (!_disposed &&
-          monitoring &&
-          _shouldKeepAlive &&
-          !foreground &&
-          !busy) {
+      if (token.cancelled || _disposed || generation != _generation) return;
+      if (monitoring && _shouldKeepAlive && !foreground && !busy) {
+        // A timer cancelled by resume or a manual attempt is not a failed scan.
+        _reconnectAttempts++;
         watchPhase = WatchPhase.outOfRange;
         _outOfRangeSince ??= _now();
         error = 'Out of range. Reconnecting when nearby…';
@@ -960,7 +978,7 @@ class Dashboard extends ChangeNotifier {
           await _syncWatch(canStart: false);
         }
       } else {
-        await release();
+        await _releaseLink();
         if (busy) return;
         error = 'Live readings paused. Tap Reconnect.';
       }
@@ -977,7 +995,7 @@ class Dashboard extends ChangeNotifier {
 
   void _stage(String? value) {
     progress = value;
-    notifyListeners();
+    if (!_disposed) notifyListeners();
   }
 
   Future<void> _widget(bool? locked) async {
@@ -993,6 +1011,7 @@ class Dashboard extends ChangeNotifier {
   Future<void> start() async {
     if (!_prepared) {
       await _restorePreferences();
+      if (_disposed) return;
       appearance.value = preferences.finish;
     }
     try {
@@ -1004,9 +1023,10 @@ class Dashboard extends ChangeNotifier {
     } catch (_) {
       error = 'Unable to read secure storage. Unlock your phone and reopen ScooterKey.';
     }
+    if (_disposed) return;
     loading = false;
     notifyListeners();
-    if (paired && foreground) await run();
+    if (paired && foreground && !_userDisconnected) await run();
   }
 
   void background() {
@@ -1029,14 +1049,20 @@ class Dashboard extends ChangeNotifier {
       return;
     }
     _pollTimer?.cancel();
-    if (busy || _warm == null) {
+    if (busy && _readDone != null) {
+      // Keep an in-flight read's one scan, but gate GATT until we return.
+      // Expiration invalidates this read even if cleanup overlaps resume().
+      final token = _foregroundScan!;
+      _readResume = Completer<void>();
+      _backgroundRelease = Timer(_grace, () {
+        token.cancel();
+        _endGrace();
+        if (!monitoring) unawaited(_releaseLink());
+      });
+    } else if (busy || _warm == null) {
+      // A motor command or key setup must never resume after an app switch.
+      _foregroundScan?.cancel();
       if (!monitoring) unawaited(release());
-      if (busy && readingStatus && paired) {
-        // Hold a discovery result across a short app switch. Never start
-        // the next Bluetooth operation while the dashboard is hidden.
-        _readResume = Completer<void>();
-        _backgroundRelease = Timer(_grace, _endGrace);
-      }
     } else {
       // No motor operations or polling during a brief task switch. A longer
       // absence releases the scooter's single BLE slot to other clients.
@@ -1054,9 +1080,27 @@ class Dashboard extends ChangeNotifier {
   // Returning to the app checks the current session. Only a failed check
   // or an expired background timer should cause another scan.
   Future<void> checkOnResume() async {
-    if (busy || !foreground || !paired) return;
+    if (_disposed ||
+        !foreground ||
+        !paired ||
+        _userDisconnected ||
+        _forgetting) {
+      return;
+    }
     final generation = _generation;
-    bool current() => foreground && generation == _generation && !busy;
+    bool current() =>
+        !_disposed &&
+        !_userDisconnected &&
+        !_forgetting &&
+        foreground &&
+        generation == _generation &&
+        !busy;
+    if (busy) {
+      // A live read owns the next update. Only wait for an expired read.
+      if (_foregroundScan?.cancelled != true || _readDone == null) return;
+      await _readDone!.future;
+      if (!current()) return;
+    }
     if (_reconnecting != null) {
       _cancelReconnect();
       await _reconnecting;
@@ -1099,9 +1143,12 @@ class Dashboard extends ChangeNotifier {
   }
 
   Future<void> forget() async {
-    if (busy) return;
+    if (_forgetting || (busy && _readDone == null)) return;
+    _forgetting = true;
     try {
       await release();
+      await _readDone?.future;
+      await _reconnecting;
       await vault.delete();
       device = null;
       scooterMac = null;
@@ -1118,8 +1165,10 @@ class Dashboard extends ChangeNotifier {
       await _widget(null);
     } catch (_) {
       error = 'Could not erase the key. Unlock your phone and retry.';
+    } finally {
+      _forgetting = false;
     }
-    notifyListeners();
+    if (!_disposed) notifyListeners();
   }
 
   Future<void> run({
@@ -1129,7 +1178,7 @@ class Dashboard extends ChangeNotifier {
     bool? desired,
     bool forceReconnect = false,
   }) async {
-    if (busy || !foreground || loading) return;
+    if (_disposed || _forgetting || busy || !foreground || loading) return;
     if (demo) {
       if (desired != null) {
         if (data?.locked != desired) _motorSound(desired);
@@ -1148,7 +1197,13 @@ class Dashboard extends ChangeNotifier {
     // Only a read of an already paired scooter can span a background event.
     // Key replacement and motor requests retain their original generation.
     final readOnly = desired == null && setup == null;
-    bool active() => foreground && (readOnly || _generation == generation);
+    final token = _foregroundScan = ScanToken();
+    if (readOnly) _readDone = Completer<void>();
+    bool active() =>
+        !token.cancelled &&
+        !_disposed &&
+        foreground &&
+        (readOnly || _generation == generation);
     Future<bool> canContinue() async {
       if (readOnly && !foreground) await _readResume?.future;
       return active();
@@ -1176,7 +1231,10 @@ class Dashboard extends ChangeNotifier {
 
       Future<({Session session, String id, String? mac})> openFresh() async {
         _stage('Looking for your scooter…');
-        await release(keepWatch: readOnly && monitoring && _shouldKeepAlive);
+        await _releaseLink(
+          keepWatch: readOnly && monitoring && _shouldKeepAlive,
+        );
+        token.check();
         final profile = setup == null ? await vault.read() : null;
         final owner = setup ?? profile?.key;
         if (owner == null || !owner.valid) {
@@ -1188,23 +1246,35 @@ class Dashboard extends ChangeNotifier {
         final targetMac = setup != null
             ? normalizeMac(setupMac)
             : (profile?.mac ?? normalizeMac(profile?.id));
-        String foundId;
-        String? foundMac;
-        if (!await canContinue()) {
-          throw const Trouble('Connection interrupted.');
-        }
+        if (!await canContinue()) throw const ScanCancelled();
         bleTiming('scan');
-        radio
-          ..targetMac = targetMac
-          ..lastDiscovered = null
-          ..selectDiscovered = selectScooter;
-        try {
-          foundId = await radio.find(profile?.id, select);
-          foundMac =
-              radio.lastDiscovered?.mac ?? targetMac ?? normalizeMac(foundId);
-        } finally {
-          radio.targetMac = null;
-        }
+        final found = await radio.findScooter(
+          ScanRequest(
+            token: token,
+            expectedId: profile?.id,
+            expectedMac: targetMac,
+            selectScooter:
+                selectScooter ??
+                (candidates) => select([for (final c in candidates) c.id]),
+            beforeStart: () async {
+              if (!await canContinue()) throw const ScanCancelled();
+              if (progress == 'Waiting for Bluetooth…') {
+                _stage('Looking for your scooter…');
+              }
+            },
+            onDelay: (_) {
+              // Never queue a motor action for later execution.
+              if (desired != null) {
+                throw const Trouble(
+                  'Bluetooth is busy. Wait a moment and try again.',
+                );
+              }
+              _stage('Waiting for Bluetooth…');
+            },
+          ),
+        );
+        final foundId = found.id;
+        final foundMac = found.mac ?? targetMac ?? normalizeMac(foundId);
         if (!await canContinue()) {
           throw const Trouble('Scan interrupted. Tap Reconnect.');
         }
@@ -1255,6 +1325,7 @@ class Dashboard extends ChangeNotifier {
               _stage(desired ? 'Locking motor…' : 'Unlocking motor…');
             },
           );
+          if (token.cancelled && (_userDisconnected || _disposed)) return;
           if (active()) {
             _warm = activeSession;
             link = null;
@@ -1267,6 +1338,7 @@ class Dashboard extends ChangeNotifier {
           );
         } else {
           final locked = await lockState(activeSession);
+          if (!await canContinue()) return;
           if (setup != null) {
             final cleanName = (setupName != null && setupName.trim().isNotEmpty)
                 ? setupName.trim()
@@ -1323,8 +1395,9 @@ class Dashboard extends ChangeNotifier {
           rethrow;
         }
       }
-      if (!active() && !sent) return;
+      if (_disposed || _userDisconnected || (!active() && !sent)) return;
       verified = true;
+      _reconnectAttempts = 0;
       _outOfRangeSince = null;
       if (!reused) _parkExpired = false;
       if (sent && active()) _motorSound(data!.locked);
@@ -1344,6 +1417,11 @@ class Dashboard extends ChangeNotifier {
         await _syncWatch(canStart: active());
       }
     } catch (e) {
+      if (_disposed || _userDisconnected || _forgetting) return;
+      if (!sent && token.cancelled) {
+        if (!readOnly) error = 'Action interrupted. Try again.';
+        return;
+      }
       if (!sent && readOnly && monitoring && _shouldKeepAlive && data != null) {
         watchPhase = WatchPhase.outOfRange;
         _outOfRangeSince ??= _now();
@@ -1373,6 +1451,9 @@ class Dashboard extends ChangeNotifier {
       try {
         await link?.close();
       } finally {
+        _foregroundScan = null;
+        _readDone?.complete();
+        _readDone = null;
         readingStatus = false;
         _stage(null);
         if (fetchStats && active()) {
@@ -1385,6 +1466,8 @@ class Dashboard extends ChangeNotifier {
             _reconnecting == null &&
             _reconnectTimer == null) {
           _outOfRangeSince ??= _now();
+          watchPhase = WatchPhase.outOfRange;
+          await _syncWatch(canStart: false);
           _scheduleReconnect();
         }
       }
