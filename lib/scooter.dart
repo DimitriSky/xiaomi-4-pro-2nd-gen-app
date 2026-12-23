@@ -393,6 +393,9 @@ class Dashboard extends ChangeNotifier {
       _outOfRangeSince != null &&
       _now().difference(_outOfRangeSince!) >= _maxOutOfRangeDuration;
 
+  bool get _activelyCharging =>
+      (_warm != null || monitoring) && stats.charging == true;
+
   bool get _chargeWatchWanted =>
       preferences.alerts &&
       stats.charging == true &&
@@ -504,7 +507,7 @@ class Dashboard extends ChangeNotifier {
         _autoConnectExpired ||
         demo ||
         !paired ||
-        stats.charging == true) {
+        _activelyCharging) {
       _clearAutoConnectTimer();
       return;
     }
@@ -740,7 +743,7 @@ class Dashboard extends ChangeNotifier {
   Future<void> _checkAlert() async {
     final level = data?.battery;
     final charging = stats.charging;
-    if (charging == true) {
+    if (_activelyCharging) {
       _autoConnectExpired = true;
       _clearAutoConnectTimer();
     }
@@ -1292,7 +1295,7 @@ class Dashboard extends ChangeNotifier {
     if (preferences.autoConnectInBackground && paired && !demo) {
       _userDisconnected = false;
       _outOfRangeSince = null;
-      if (stats.charging != true) {
+      if (!_activelyCharging) {
         _armAutoConnectTimer(reset: true);
         unawaited(_syncWatch(canStart: true));
       }
@@ -1442,7 +1445,7 @@ class Dashboard extends ChangeNotifier {
       _pollTimer?.cancel();
       if (readOnly &&
           preferences.autoConnectInBackground &&
-          stats.charging != true) {
+          !_activelyCharging) {
         _stage('Checking connection…');
         _armAutoConnectTimer(
           reset: autoConnectUntil == null || _autoConnectExpired,
@@ -1644,7 +1647,7 @@ class Dashboard extends ChangeNotifier {
         } else {
           _parkExpired = false;
           _clearParkTimer();
-          if (preferences.autoConnectInBackground && stats.charging != true) {
+          if (preferences.autoConnectInBackground && !_activelyCharging) {
             _armAutoConnectTimer(reset: true);
           }
         }

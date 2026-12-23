@@ -1281,4 +1281,62 @@ void main() {
       await d.release();
     },
   );
+
+  testWidgets(
+    'next morning after 90% charging disconnect, resuming re-arms Auto-connect despite stale cached charging telemetry',
+    (tester) async {
+      final p1 = Peripheral()
+        ..locked = false
+        ..charging = true
+        ..battery = 88;
+      final p2 = Peripheral()
+        ..locked = false
+        ..charging = false
+        ..battery = 90;
+      final radio = ScriptedRadio(peripherals: [p1, p2]);
+      final n = WatchTestNotifications();
+      final d = Dashboard(
+        radio: radio,
+        notifications: n,
+        vault: _vault(
+          stayConnected: false,
+          alerts: true,
+          autoConnect: true,
+          autoConnectMinutes: 60,
+        ),
+        reconnectDelays: const [Duration(milliseconds: 80)],
+        backgroundPollInterval: const Duration(milliseconds: 200),
+      )..select = (_) async => null;
+
+      await _start(tester, d);
+      d.background();
+      p1.battery = 90;
+      await _drain(tester, ticks: 8);
+
+      // Reached 90% and disconnected cleanly; cached stats.charging is still true.
+      expect(n.alerts, [90]);
+      expect(d.monitoring, isFalse);
+      expect(d.stats.charging, isTrue);
+
+      // Next morning: scooter unplugged & powered off initially, user opens app.
+      radio.failNextFgScans = 1;
+      d.resume();
+      final check = d.checkOnResume();
+      await _drain(tester, ticks: 6);
+      await check;
+
+      expect(d.monitoring, isTrue);
+      expect(n.running, isTrue);
+      expect(d.autoConnectActive, isTrue);
+
+      // Minimize while walking to scooter -> scooter powers on unplugged -> connects!
+      d.background();
+      await _drain(tester, ticks: 10);
+      expect(radio.connects, 2);
+      expect(d.monitoring, isTrue);
+      expect(d.stats.charging, isFalse);
+      expect(d.autoConnectActive, isTrue);
+      await d.release();
+    },
+  );
 }
