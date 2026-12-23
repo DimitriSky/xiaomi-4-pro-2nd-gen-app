@@ -825,7 +825,7 @@ class Dashboard extends ChangeNotifier {
     _reconnectAttempts = 0;
     _outOfRangeSince = null;
     _connecting = false;
-    _sessionLive = false;
+    if (_warm == null) _sessionLive = false;
     watchPhase = WatchPhase.off;
     _lastNotice = null;
     if (monitoring) unawaited(notifications.stop());
@@ -879,13 +879,13 @@ class Dashboard extends ChangeNotifier {
   // Opening a fresh link must not interrupt the operation that requested it.
   Future<void> _releaseLink({bool keepWatch = false}) {
     _pollTimer?.cancel();
+    final previous = _warm;
+    _warm = null;
     if (!keepWatch) {
       _stopMonitoring();
     } else {
       _cancelReconnect();
     }
-    final previous = _warm;
-    _warm = null;
     if (previous != null) _closing = previous.link.close();
     return _closing;
   }
@@ -1639,6 +1639,10 @@ class Dashboard extends ChangeNotifier {
         }
       }
       if (_disposed || _userDisconnected || (!active() && !sent)) return;
+      if (!reused && !_sessionLive) {
+        stats = const ChargeStats();
+        fetchStats = true;
+      }
       verified = true;
       _sessionLive = true;
       _reconnectAttempts = 0;
@@ -1695,6 +1699,7 @@ class Dashboard extends ChangeNotifier {
                 _ => 'Could not verify the connection. Close Xiaomi Home and retry.',
               };
         _stopMonitoring();
+        _sessionLive = false;
         if (desired != null || paired) {
           stats = const ChargeStats();
           data = null;

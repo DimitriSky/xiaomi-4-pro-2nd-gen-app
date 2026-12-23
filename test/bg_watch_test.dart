@@ -1356,4 +1356,43 @@ void main() {
       await d.release();
     },
   );
+
+  testWidgets(
+    'enabling Stay connected when locked while already connected in foreground immediately arms lock watch',
+    (tester) async {
+      final p1 = Peripheral()
+        ..locked = true
+        ..charging = false
+        ..battery = 84;
+      final radio = ScriptedRadio(peripherals: [p1]);
+      final n = WatchTestNotifications();
+      final d = Dashboard(
+        radio: radio,
+        notifications: n,
+        vault: _vault(stayConnected: false, alerts: false, autoConnect: false),
+      )..select = (_) async => null;
+
+      await _start(tester, d);
+      expect(d.data?.locked, isTrue);
+      expect(d.monitoring, isFalse);
+
+      // Toggle stayConnectedWhenLocked ON while still connected in foreground.
+      await d.savePreferences(
+        const Preferences(
+          finish: Finish.night2,
+          alerts: false,
+          stayConnectedWhenLocked: true,
+          lockKeepAliveMinutes: 30,
+        ),
+      );
+      expect(d.monitoring, isTrue);
+      expect(d.lockWatchActive, isTrue);
+      expect(n.running, isTrue);
+
+      d.background();
+      await tester.pump(const Duration(seconds: 6));
+      expect(p1.closed, isFalse);
+      await d.release();
+    },
+  );
 }
