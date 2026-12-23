@@ -557,6 +557,8 @@ void main() {
       expect(d.preferences.motorSound, MotorSound.metal);
       Future<void> tap(Finder target) async {
         final before = pulses;
+        await tester.ensureVisible(target);
+        await tester.pumpAndSettle();
         await tester.tap(target);
         await tester.pumpAndSettle();
         expect(pulses, before + 1, reason: target.toString());

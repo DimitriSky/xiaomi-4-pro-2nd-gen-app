@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
@@ -104,10 +105,19 @@ class Vault {
 }
 
 class Preferences {
+  static const minKeepAliveMinutes = 5;
+  static const maxKeepAliveMinutes = 180;
+  static const defaultKeepAliveMinutes = 30;
+  static const keepAliveChoices = [15, 30, 45, 60, 120, 180];
+
   final double divider;
   final Finish finish;
   final MotorSound motorSound;
   final bool glass, alerts, showBattery, lockLight, unlockLight;
+
+  /// Background keep-alive and auto-reconnect while the scooter is locked.
+  final bool stayConnectedWhenLocked;
+  final int lockKeepAliveMinutes;
 
   /// Latch controls: handle shape, the full-width Lock button and the logo.
   final bool wideLatch, fillUnlocked, frontWheelLogo, logoMotion;
@@ -117,6 +127,8 @@ class Preferences {
     this.motorSound = MotorSound.metal,
     this.glass = true,
     this.alerts = true,
+    this.stayConnectedWhenLocked = false,
+    this.lockKeepAliveMinutes = defaultKeepAliveMinutes,
     this.showBattery = false,
     this.lockLight = true,
     this.unlockLight = true,
@@ -125,6 +137,18 @@ class Preferences {
     this.frontWheelLogo = false,
     this.logoMotion = true,
   });
+
+  static int clampKeepAliveMinutes(Object? raw) {
+    if (raw is! num || !raw.isFinite) return defaultKeepAliveMinutes;
+    return raw.round().clamp(minKeepAliveMinutes, maxKeepAliveMinutes);
+  }
+
+  static String formatKeepAlive(int minutes) {
+    if (minutes < 60) return '${minutes}m';
+    final hours = minutes ~/ 60;
+    final rem = minutes % 60;
+    return rem == 0 ? '${hours}h' : '${hours}h ${rem}m';
+  }
 
   factory Preferences.decode(String raw) {
     final map = jsonDecode(raw) as Map;
@@ -139,6 +163,8 @@ class Preferences {
       divider: divisor != null && divisor.isFinite && divisor > 0 ? divisor : 2,
       glass: map['glass'] != false,
       alerts: map['alerts'] != false,
+      stayConnectedWhenLocked: map['stayConnectedWhenLocked'] == true,
+      lockKeepAliveMinutes: clampKeepAliveMinutes(map['lockKeepAliveMinutes']),
       // Before version 3 this was on by default, so a saved "on" was rarely a
       // choice. It starts off once and is kept from then on.
       showBattery: _version(map) >= 3 && map['showBattery'] == true,
@@ -172,6 +198,8 @@ class Preferences {
     'motorSound': motorSound.name,
     'glass': glass,
     'alerts': alerts,
+    'stayConnectedWhenLocked': stayConnectedWhenLocked,
+    'lockKeepAliveMinutes': clampKeepAliveMinutes(lockKeepAliveMinutes),
     'showBattery': showBattery,
     'lockLight': lockLight,
     'unlockLight': unlockLight,
@@ -181,6 +209,8 @@ class Preferences {
     'logoMotion': logoMotion,
   });
 }
+
+enum WatchPhase { off, connected, outOfRange, reconnecting }
 
 typedef Snapshot = ({bool locked, int? battery, double? range, double? total});
 double? distance(List<int>? v) {
@@ -227,11 +257,39 @@ Future<bool> applyLock(
 }
 
 class Dashboard extends ChangeNotifier {
-  Dashboard({Radio? radio, Vault? vault, ChargeNotifications? notifications})
-    : radio = radio ?? Radio(),
-      notifications = notifications ?? ChargeNotifications(),
-      vault = vault ?? Vault();
+  Dashboard({
+    Radio? radio,
+    Vault? vault,
+    ChargeNotifications? notifications,
+    DateTime Function()? clock,
+    List<Duration>? reconnectDelays,
+    Duration? backgroundPollInterval,
+    Duration? maxOutOfRangeDuration,
+  }) : radio = radio ?? Radio(),
+       notifications = notifications ?? ChargeNotifications(),
+       vault = vault ?? Vault(),
+       _clock = clock ?? DateTime.now,
+       _reconnectDelays = reconnectDelays ?? _defaultReconnectDelays,
+       _backgroundPollInterval =
+           backgroundPollInterval ?? const Duration(seconds: 15),
+       _maxOutOfRangeDuration =
+           maxOutOfRangeDuration ?? const Duration(hours: 3) {
+    this.notifications.attachDisconnectHandler(
+      () => unawaited(disconnectFromNotification()),
+    );
+  }
+  static const _defaultReconnectDelays = [
+    Duration(seconds: 2),
+    Duration(seconds: 5),
+    Duration(seconds: 10),
+    Duration(seconds: 15),
+    Duration(seconds: 20),
+  ];
   final ChargeNotifications notifications;
+  final DateTime Function() _clock;
+  final List<Duration> _reconnectDelays;
+  final Duration _backgroundPollInterval;
+  final Duration _maxOutOfRangeDuration;
   final appearance = ValueNotifier(Finish.night2);
   Preferences _preferences = const Preferences();
   Preferences get preferences => _preferences;
@@ -275,6 +333,11 @@ class Dashboard extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    notifications.attachDisconnectHandler(null);
+    _endGrace();
+    _pollTimer?.cancel();
+    _parkExpiryTimer?.cancel();
+    _cancelReconnect();
     _assets?.dispose();
     appearance.dispose();
     super.dispose();
@@ -284,8 +347,165 @@ class Dashboard extends ChangeNotifier {
   ChargeAlert _alert = ChargeAlert();
   bool get chargeReached => preferences.alerts && _alert.reached;
   bool monitoring = false;
+  WatchPhase watchPhase = WatchPhase.off;
+  DateTime? parkUntil;
+  DateTime? _outOfRangeSince;
+  bool _userDisconnected = false;
+  bool _parkExpired = false;
+  bool _connecting = false;
+  Timer? _parkExpiryTimer, _reconnectTimer;
+  int _reconnectAttempts = 0;
+  int _watchSeq = 0;
+  Future<void>? _reconnecting;
+  WatchNotice? _lastNotice;
   double? get range =>
       data?.range == null ? null : data!.range! / preferences.divider;
+
+  DateTime _now() => _clock();
+
+  bool get _outOfRangeExpired =>
+      _outOfRangeSince != null &&
+      _now().difference(_outOfRangeSince!) >= _maxOutOfRangeDuration;
+
+  bool get _chargeWatchWanted =>
+      preferences.alerts &&
+      stats.charging == true &&
+      data?.battery != null &&
+      data!.battery! < ChargeAlert.threshold;
+
+  bool get _lockWatchWanted =>
+      preferences.stayConnectedWhenLocked &&
+      data?.locked == true &&
+      !_parkExpired &&
+      parkUntil != null &&
+      _now().isBefore(parkUntil!);
+
+  bool get _shouldKeepAlive =>
+      !demo &&
+      paired &&
+      !_userDisconnected &&
+      !_outOfRangeExpired &&
+      (_lockWatchWanted || _chargeWatchWanted);
+
+  /// Whether background watch is currently active for the locked parking timer.
+  bool get lockWatchActive => monitoring && _lockWatchWanted;
+
+  int? _lockMinutesRemaining() {
+    final until = parkUntil;
+    if (until == null || !_lockWatchWanted) return null;
+    final secs = until.difference(_now()).inSeconds;
+    if (secs <= 0) return null;
+    return math.max(1, (secs + 59) ~/ 60);
+  }
+
+  /// Minutes remaining in the current locked-scooter keep-alive window.
+  int? get lockWatchMinutesLeft =>
+      lockWatchActive ? _lockMinutesRemaining() : null;
+
+  void _armParkTimerIfNeeded({bool reset = false}) {
+    if (reset) _parkExpired = false;
+    if (!preferences.stayConnectedWhenLocked ||
+        data?.locked != true ||
+        _userDisconnected ||
+        _parkExpired ||
+        demo ||
+        !paired ||
+        (_warm == null && !monitoring)) {
+      _clearParkTimer();
+      return;
+    }
+    final now = _now();
+    if (reset || parkUntil == null) {
+      parkUntil = now.add(Duration(minutes: preferences.lockKeepAliveMinutes));
+    }
+    final remaining = parkUntil!.difference(now);
+    _parkExpiryTimer?.cancel();
+    if (remaining <= Duration.zero) {
+      _onParkExpired();
+      return;
+    }
+    _parkExpiryTimer = Timer(remaining, _onParkExpired);
+  }
+
+  void _clearParkTimer() {
+    _parkExpiryTimer?.cancel();
+    _parkExpiryTimer = null;
+    parkUntil = null;
+  }
+
+  void _onParkExpired() {
+    _parkExpired = true;
+    _clearParkTimer();
+    if (_disposed) return;
+    if (_chargeWatchWanted) {
+      unawaited(_syncWatch(canStart: false));
+    } else {
+      _stopMonitoring();
+      if (!foreground) {
+        unawaited(release());
+      } else {
+        notifyListeners();
+      }
+    }
+  }
+
+  String _hhmm(DateTime dt) =>
+      '${dt.hour.toString().padLeft(2, '0')}:${dt.minute.toString().padLeft(2, '0')}';
+
+  WatchNotice _buildNotice() {
+    final lockActive = _lockWatchWanted;
+    final chargeActive = _chargeWatchWanted;
+    final bat = data?.battery;
+    final km = range;
+    final seen = updated;
+    final leftMin = _lockMinutesRemaining();
+
+    final String title;
+    if (watchPhase == WatchPhase.reconnecting) {
+      title = lockActive && chargeActive
+          ? 'Locked & charging · Reconnecting…'
+          : lockActive
+          ? 'Scooter locked · Reconnecting…'
+          : 'Charging · Reconnecting…';
+    } else if (watchPhase == WatchPhase.outOfRange) {
+      title = lockActive && chargeActive
+          ? 'Locked & charging · Out of range'
+          : lockActive
+          ? 'Scooter locked · Out of range'
+          : 'Charging · Out of range';
+    } else {
+      title = lockActive && chargeActive
+          ? 'Locked & charging${bat == null ? '' : ' $bat%'}'
+          : lockActive
+          ? 'Scooter locked · Ready'
+          : 'Charging${bat == null ? '' : ' $bat%'} · 90% alert active';
+    }
+
+    final parts = <String>[];
+    if (watchPhase == WatchPhase.connected) {
+      if (bat != null) parts.add('$bat%');
+      if (km != null) parts.add('~${km.toStringAsFixed(0)} km');
+      if (lockActive && chargeActive) parts.add('90% alert active');
+      if (leftMin != null) {
+        parts.add('${Preferences.formatKeepAlive(leftMin)} left');
+      }
+      parts.add('Tap to open');
+    } else if (watchPhase == WatchPhase.reconnecting) {
+      if (bat != null) parts.add('Last $bat%');
+      parts.add('Preparing Bluetooth session…');
+    } else {
+      if (seen != null) parts.add('Last seen ${_hhmm(seen)}');
+      if (bat != null) parts.add('$bat%');
+      if (leftMin != null) {
+        parts.add('${Preferences.formatKeepAlive(leftMin)} left');
+      } else if (chargeActive) {
+        parts.add('Waiting nearby for 90% alert');
+      } else {
+        parts.add('Waiting nearby');
+      }
+    }
+    return WatchNotice(title: title, text: parts.join(' · '));
+  }
 
   // A fast sequence of toggles must reach secure storage in order, even
   // when the settings route is already closing.
@@ -301,10 +521,14 @@ class Dashboard extends ChangeNotifier {
       final changing = finish != preferences.finish;
       final next = changing ? await _load(finish) : null;
       var published = false;
+      late final bool prevStay;
+      late final int prevMinutes;
       try {
         if (_disposed || finish != _requested) return;
         await vault.savePreferences(value);
         if (_disposed || finish != _requested) return;
+        prevStay = _preferences.stayConnectedWhenLocked;
+        prevMinutes = _preferences.lockKeepAliveMinutes;
         _preferences = value;
         if (changing) {
           final previous = _assets;
@@ -323,7 +547,25 @@ class Dashboard extends ChangeNotifier {
         if (!published) next?.dispose();
       }
       if (!value.alerts) _alert = ChargeAlert();
-      if (!demo) await _checkAlert();
+      if (!demo) {
+        final resetPark =
+            (!prevStay && value.stayConnectedWhenLocked) ||
+            (value.stayConnectedWhenLocked &&
+                prevMinutes != value.lockKeepAliveMinutes &&
+                data?.locked == true);
+        if (value.stayConnectedWhenLocked && !prevStay) {
+          _userDisconnected = false;
+        }
+        if (resetPark) _parkExpired = false;
+        _armParkTimerIfNeeded(reset: resetPark);
+        await _checkAlert();
+        if (!foreground &&
+            !monitoring &&
+            _warm != null &&
+            _backgroundRelease?.isActive != true) {
+          await release();
+        }
+      }
       if (!_disposed) notifyListeners();
     });
     _saving = write.catchError((Object _) {});
@@ -336,26 +578,74 @@ class Dashboard extends ChangeNotifier {
     if (preferences.alerts && _alert.observe(charging, level)) {
       unawaited(notifications.alert(level!));
     }
-    if (!preferences.alerts ||
-        charging != true ||
-        level == null ||
-        level >= ChargeAlert.threshold ||
-        _warm == null) {
+    await _syncWatch(canStart: foreground && (_warm != null || monitoring));
+  }
+
+  Future<void> _syncWatch({required bool canStart}) async {
+    _armParkTimerIfNeeded();
+    if (!_shouldKeepAlive || (_warm == null && !monitoring)) {
       _stopMonitoring();
-    } else if (foreground && !monitoring) {
-      final session = _warm;
-      final started = await notifications.start();
-      if (started && (_warm != session || !preferences.alerts)) {
-        await notifications.stop();
-      } else {
-        monitoring = started;
+      return;
+    }
+    watchPhase = _warm != null
+        ? WatchPhase.connected
+        : (_connecting ? WatchPhase.reconnecting : WatchPhase.outOfRange);
+    final notice = _buildNotice();
+    if (!monitoring) {
+      if (!canStart) {
+        watchPhase = WatchPhase.off;
+        return;
       }
+      final seq = ++_watchSeq;
+      final started = await notifications.startWatch(notice);
+      if (seq != _watchSeq || _disposed) {
+        if (started) await notifications.stop();
+        return;
+      }
+      if (started && _shouldKeepAlive) {
+        monitoring = true;
+        _lastNotice = notice;
+      } else {
+        if (started) await notifications.stop();
+        monitoring = false;
+        watchPhase = WatchPhase.off;
+        _lastNotice = null;
+        _clearParkTimer();
+      }
+    } else if (_lastNotice != notice) {
+      _lastNotice = notice;
+      unawaited(notifications.updateWatch(notice));
     }
   }
 
+  void _cancelReconnect() {
+    _reconnectTimer?.cancel();
+    _reconnectTimer = null;
+    radio.cancelScan();
+  }
+
   void _stopMonitoring() {
+    _watchSeq++;
+    _cancelReconnect();
+    _reconnectAttempts = 0;
+    _outOfRangeSince = null;
+    _connecting = false;
+    watchPhase = WatchPhase.off;
+    _lastNotice = null;
     if (monitoring) unawaited(notifications.stop());
     monitoring = false;
+    _clearParkTimer();
+  }
+
+  /// Called when the user taps Disconnect on the persistent notification.
+  /// Stops auto-reconnect and releases Bluetooth immediately.
+  Future<void> disconnectFromNotification() async {
+    _userDisconnected = true;
+    _clearParkTimer();
+    await release();
+    if (_disposed) return;
+    error = 'Disconnected. Tap Reconnect when nearby.';
+    notifyListeners();
   }
 
   final Radio radio;
@@ -379,10 +669,14 @@ class Dashboard extends ChangeNotifier {
 
   Future<void>? _polling;
   Future<void> _closing = Future.value();
-  Future<void> release() {
+  Future<void> release({bool keepWatch = false}) {
     _endGrace();
     _pollTimer?.cancel();
-    _stopMonitoring();
+    if (!keepWatch) {
+      _stopMonitoring();
+    } else {
+      _cancelReconnect();
+    }
     final previous = _warm;
     _warm = null;
     if (previous != null) _closing = previous.link.close();
@@ -395,15 +689,14 @@ class Dashboard extends ChangeNotifier {
   void _schedulePoll({bool afterWrite = false}) {
     _pollTimer?.cancel();
     if (_warm == null || (!foreground && !monitoring)) return;
-    _pollTimer = Timer(
-      afterWrite
-          ? const Duration(milliseconds: 350)
-          : const Duration(seconds: 3),
-      () async {
-        if (busy || _warm == null) return;
-        await _startPoll(telemetry: !afterWrite && ++_pulses >= 4);
-      },
-    );
+    final interval = afterWrite
+        ? const Duration(milliseconds: 350)
+        : (foreground ? const Duration(seconds: 3) : _backgroundPollInterval);
+    final telemetryEvery = foreground ? 4 : (_chargeWatchWanted ? 1 : 4);
+    _pollTimer = Timer(interval, () async {
+      if (busy || _warm == null) return;
+      await _startPoll(telemetry: !afterWrite && ++_pulses >= telemetryEvery);
+    });
   }
 
   Future<void> _startPoll({required bool telemetry}) async {
@@ -414,6 +707,170 @@ class Dashboard extends ChangeNotifier {
     } finally {
       _polling = null;
       if (!busy) _schedulePoll();
+    }
+  }
+
+  void _scheduleReconnect() {
+    _reconnectTimer?.cancel();
+    if (_disposed || !monitoring || _warm != null) {
+      return;
+    }
+    if (!_shouldKeepAlive) {
+      final expired = _outOfRangeExpired;
+      _stopMonitoring();
+      if (expired) {
+        error = 'Out of range limit reached. Tap Reconnect when nearby.';
+      }
+      notifyListeners();
+      return;
+    }
+    final idx = math.min(_reconnectAttempts, _reconnectDelays.length - 1);
+    var wait = _reconnectDelays[idx];
+    if (_outOfRangeSince != null) {
+      final remaining =
+          _maxOutOfRangeDuration - _now().difference(_outOfRangeSince!);
+      if (remaining <= Duration.zero) {
+        _stopMonitoring();
+        error = 'Out of range limit reached. Tap Reconnect when nearby.';
+        notifyListeners();
+        return;
+      }
+      if (wait > remaining) wait = remaining;
+    }
+    _reconnectAttempts++;
+    _reconnectTimer = Timer(wait, () {
+      _reconnectTimer = null;
+      unawaited(_attemptBackgroundReconnect());
+    });
+  }
+
+  /// Read-only background reconnect triggered after a BLE drop while
+  /// [_shouldKeepAlive] is true (locked parking window or charging below 90%).
+  /// Never writes to the motor.
+  Future<void> _attemptBackgroundReconnect() async {
+    if (_disposed ||
+        busy ||
+        foreground ||
+        !monitoring ||
+        _warm != null ||
+        _reconnecting != null) {
+      return;
+    }
+    if (!_shouldKeepAlive) {
+      final expired = _outOfRangeExpired;
+      _stopMonitoring();
+      if (expired) {
+        error = 'Out of range limit reached. Tap Reconnect when nearby.';
+      }
+      notifyListeners();
+      return;
+    }
+    final task = _runBackgroundReconnect();
+    _reconnecting = task;
+    try {
+      await task;
+    } finally {
+      if (identical(_reconnecting, task)) _reconnecting = null;
+    }
+  }
+
+  Future<void> _runBackgroundReconnect() async {
+    final generation = _generation;
+    bool stillValid() =>
+        !_disposed &&
+        !foreground &&
+        generation == _generation &&
+        !busy &&
+        monitoring &&
+        _shouldKeepAlive;
+
+    Link? link;
+    try {
+      final profile = await vault.read();
+      if (!stillValid()) return;
+      final owner = profile?.key;
+      if (profile == null || owner == null || !owner.valid) {
+        _stopMonitoring();
+        return;
+      }
+      final targetMac = profile.mac ?? normalizeMac(profile.id);
+      radio
+        ..targetMac = targetMac
+        ..lastDiscovered = null
+        ..selectDiscovered = null;
+      final String foundId;
+      try {
+        foundId = await radio.findInBackground(profile.id);
+      } finally {
+        radio.targetMac = null;
+      }
+      if (!stillValid()) return;
+      _connecting = true;
+      watchPhase = WatchPhase.reconnecting;
+      unawaited(_syncWatch(canStart: false));
+      notifyListeners();
+      link = await radio.connect(foundId);
+      if (!stillValid()) return;
+      final session = Session(link);
+      await session.authenticate(owner);
+      if (!stillValid()) return;
+
+      final locked = await lockState(session);
+      if (!stillValid()) return;
+      final values = <Field, List<int>?>{};
+      for (final field in _telemetry) {
+        if (!stillValid()) return;
+        values[field] = await session.read(field);
+      }
+      if (!stillValid()) return;
+
+      _publish(locked, values);
+      updated = _now();
+      _outOfRangeSince = null;
+      error = null;
+      unawaited(_widget(locked));
+      if (preferences.alerts && _alert.observe(stats.charging, data?.battery)) {
+        unawaited(notifications.alert(data!.battery!));
+      }
+      if (_shouldKeepAlive) {
+        _warm = session;
+        link = null;
+        _connecting = false;
+        _reconnectAttempts = 0;
+        watchPhase = WatchPhase.connected;
+        await _syncWatch(canStart: false);
+        _schedulePoll();
+      } else {
+        // Scooter returned unlocked and/or >= 90% / unplugged: stop cleanly.
+        _stopMonitoring();
+      }
+      if (!_disposed) notifyListeners();
+    } catch (_) {
+      _connecting = false;
+      if (!_disposed &&
+          monitoring &&
+          _shouldKeepAlive &&
+          !foreground &&
+          !busy) {
+        watchPhase = WatchPhase.outOfRange;
+        _outOfRangeSince ??= _now();
+        error = 'Out of range. Reconnecting when nearby…';
+        await _syncWatch(canStart: false);
+        _scheduleReconnect();
+        notifyListeners();
+      } else if (!_shouldKeepAlive) {
+        final expired = _outOfRangeExpired;
+        _stopMonitoring();
+        if (expired) {
+          error = 'Out of range limit reached. Tap Reconnect when nearby.';
+        }
+        if (!_disposed) notifyListeners();
+      }
+    } finally {
+      _connecting = false;
+      try {
+        await link?.close();
+      } catch (_) {}
     }
   }
 
@@ -447,7 +904,8 @@ class Dashboard extends ChangeNotifier {
         final locked = await lockState(session);
         if (!active()) return;
         final previous = data!;
-        updated = DateTime.now();
+        updated = _now();
+        _outOfRangeSince = null;
         if (previous.locked != locked) {
           data = (
             locked: locked,
@@ -456,6 +914,14 @@ class Dashboard extends ChangeNotifier {
             total: previous.total,
           );
           unawaited(_widget(locked));
+          await _syncWatch(canStart: foreground);
+        } else if (monitoring) {
+          await _syncWatch(canStart: false);
+        }
+        if (!foreground &&
+            !monitoring &&
+            _backgroundRelease?.isActive != true) {
+          await release();
         }
         notifyListeners();
         return;
@@ -467,6 +933,8 @@ class Dashboard extends ChangeNotifier {
       }
       if (!active()) return;
       _publish(data!.locked, values);
+      updated = _now();
+      _outOfRangeSince = null;
       if (foreground) radio.boost(session.link);
       await _checkAlert();
       if (!foreground && !monitoring && _backgroundRelease?.isActive != true) {
@@ -474,9 +942,28 @@ class Dashboard extends ChangeNotifier {
       }
     } catch (_) {
       if (session != _warm) return;
-      await release();
-      if (busy) return;
-      error = 'Live readings paused. Tap Reconnect.';
+      final keepAlive = monitoring && _shouldKeepAlive;
+      if (keepAlive) {
+        _warm = null;
+        _pollTimer?.cancel();
+        unawaited(session.link.close());
+        if (busy) return;
+        watchPhase = WatchPhase.outOfRange;
+        _outOfRangeSince ??= _now();
+        if (!foreground) {
+          error = 'Out of range. Reconnecting when nearby…';
+          await _syncWatch(canStart: false);
+          _scheduleReconnect();
+        } else {
+          error =
+              'Connection lost. Tap Reconnect or minimize to auto-reconnect.';
+          await _syncWatch(canStart: false);
+        }
+      } else {
+        await release();
+        if (busy) return;
+        error = 'Live readings paused. Tap Reconnect.';
+      }
     }
     notifyListeners();
   }
@@ -526,10 +1013,24 @@ class Dashboard extends ChangeNotifier {
     if (!foreground) return;
     foreground = false;
     _generation++;
-    if (monitoring && !busy) return;
+    if (monitoring && !busy) {
+      if (_warm != null) {
+        // Switch to slower background poll cadence while keeping the link alive.
+        _schedulePoll();
+      } else if (_shouldKeepAlive) {
+        _outOfRangeSince ??= _now();
+        watchPhase = WatchPhase.outOfRange;
+        error = 'Out of range. Reconnecting when nearby…';
+        unawaited(_syncWatch(canStart: false));
+        _scheduleReconnect();
+      } else {
+        _stopMonitoring();
+      }
+      return;
+    }
     _pollTimer?.cancel();
     if (busy || _warm == null) {
-      unawaited(release());
+      if (!monitoring) unawaited(release());
       if (busy && readingStatus && paired) {
         // Hold a discovery result across a short app switch. Never start
         // the next Bluetooth operation while the dashboard is hidden.
@@ -546,6 +1047,8 @@ class Dashboard extends ChangeNotifier {
   void resume() {
     foreground = true;
     _endGrace();
+    _cancelReconnect();
+    if (_warm != null) _schedulePoll();
   }
 
   // Returning to the app checks the current session. Only a failed check
@@ -554,13 +1057,18 @@ class Dashboard extends ChangeNotifier {
     if (busy || !foreground || !paired) return;
     final generation = _generation;
     bool current() => foreground && generation == _generation && !busy;
+    if (_reconnecting != null) {
+      _cancelReconnect();
+      await _reconnecting;
+      if (!current()) return;
+    }
     if (_warm != null) {
       await _polling;
       if (!current()) return;
       _pollTimer?.cancel();
       await _startPoll(telemetry: false);
     }
-    if (current() && _warm == null) await run();
+    if (current() && _warm == null && !_userDisconnected) await run();
   }
 
   void _motorSound(bool locked) =>
@@ -600,6 +1108,9 @@ class Dashboard extends ChangeNotifier {
       scooterName = null;
       savedFormat = null;
       _alert = ChargeAlert();
+      _userDisconnected = false;
+      _parkExpired = false;
+      _outOfRangeSince = null;
       stats = const ChargeStats();
       data = null;
       updated = null;
@@ -629,6 +1140,8 @@ class Dashboard extends ChangeNotifier {
       return;
     }
     if (setup == null && !paired) return;
+    _userDisconnected = false;
+    _cancelReconnect();
     readingStatus = desired == null;
     verified = false;
     final generation = _generation;
@@ -648,6 +1161,12 @@ class Dashboard extends ChangeNotifier {
     error = null;
     try {
       _pollTimer?.cancel();
+      if (_reconnecting != null) {
+        _stage('Checking connection…');
+        await _reconnecting;
+        if (!await canContinue()) return;
+        error = null;
+      }
       if (_polling != null) {
         _stage('Checking connection…');
         await _polling;
@@ -657,7 +1176,7 @@ class Dashboard extends ChangeNotifier {
 
       Future<({Session session, String id, String? mac})> openFresh() async {
         _stage('Looking for your scooter…');
-        await release();
+        await release(keepWatch: readOnly && monitoring && _shouldKeepAlive);
         final profile = setup == null ? await vault.read() : null;
         final owner = setup ?? profile?.key;
         if (owner == null || !owner.valid) {
@@ -806,29 +1325,49 @@ class Dashboard extends ChangeNotifier {
       }
       if (!active() && !sent) return;
       verified = true;
+      _outOfRangeSince = null;
+      if (!reused) _parkExpired = false;
       if (sent && active()) _motorSound(data!.locked);
       bleTiming('verified ${elapsed.elapsedMilliseconds}ms');
-      updated = DateTime.now();
+      updated = _now();
       await _widget(data!.locked);
-      if (desired != null) unawaited(HapticFeedback.mediumImpact());
+      if (desired != null) {
+        if (data!.locked) {
+          _armParkTimerIfNeeded(reset: true);
+        } else {
+          _parkExpired = false;
+          _clearParkTimer();
+        }
+        await _syncWatch(canStart: active());
+        unawaited(HapticFeedback.mediumImpact());
+      } else if (_warm != null) {
+        await _syncWatch(canStart: active());
+      }
     } catch (e) {
-      error = sent
-          ? 'Motor state unconfirmed. Check the scooter and reconnect before riding.'
-          : switch (e) {
-              Trouble t => t.message,
-              TimeoutException _ =>
-                'No response. Close Xiaomi Home, stay nearby and retry.',
-              PlatformException _ =>
-                'Check Bluetooth access and unlock your phone, then retry.',
-              _ =>
-                'Could not verify the connection. Close Xiaomi Home and retry.',
-            };
-      _stopMonitoring();
-      if (desired != null || paired) {
-        stats = const ChargeStats();
-        data = null;
-        updated = null;
-        await _widget(null);
+      if (!sent && readOnly && monitoring && _shouldKeepAlive && data != null) {
+        watchPhase = WatchPhase.outOfRange;
+        _outOfRangeSince ??= _now();
+        error = 'Out of range. Reconnecting when nearby…';
+        await _syncWatch(canStart: foreground);
+        if (!foreground) _scheduleReconnect();
+      } else {
+        error = sent
+            ? 'Motor state unconfirmed. Check the scooter and reconnect before riding.'
+            : switch (e) {
+                Trouble t => t.message,
+                TimeoutException _ =>
+                  'No response. Close Xiaomi Home, stay nearby and retry.',
+                PlatformException _ =>
+                  'Check Bluetooth access and unlock your phone, then retry.',
+                _ => 'Could not verify the connection. Close Xiaomi Home and retry.',
+              };
+        _stopMonitoring();
+        if (desired != null || paired) {
+          stats = const ChargeStats();
+          data = null;
+          updated = null;
+          await _widget(null);
+        }
       }
     } finally {
       try {
@@ -838,8 +1377,15 @@ class Dashboard extends ChangeNotifier {
         _stage(null);
         if (fetchStats && active()) {
           await _startPoll(telemetry: true);
-        } else {
+        } else if (_warm != null) {
           _schedulePoll(afterWrite: sent);
+        } else if (!foreground &&
+            monitoring &&
+            _shouldKeepAlive &&
+            _reconnecting == null &&
+            _reconnectTimer == null) {
+          _outOfRangeSince ??= _now();
+          _scheduleReconnect();
         }
       }
     }

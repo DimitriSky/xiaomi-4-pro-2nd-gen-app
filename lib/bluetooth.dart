@@ -88,8 +88,37 @@ class Radio {
   String? targetMac;
   DiscoveredScooter? lastDiscovered;
   Future<String?> Function(List<DiscoveredScooter>)? selectDiscovered;
+  Completer<void>? _activeScanCancel;
+
+  /// Cancels an active discovery scan immediately (for example when the user
+  /// taps Disconnect on the notification or returns to the foreground).
+  void cancelScan() {
+    final c = _activeScanCancel;
+    if (c != null && !c.isCompleted) c.complete();
+  }
 
   Future<void> prepare() => _prepare();
+
+  Future<void> _checkReadySilent() async {
+    if (Platform.isAndroid) {
+      _legacy = (await DeviceInfoPlugin().androidInfo).version.sdkInt < 31;
+      final permissions = _legacy
+          ? [Permission.locationWhenInUse]
+          : [Permission.bluetoothScan, Permission.bluetoothConnect];
+      for (final p in permissions) {
+        if (await p.isGranted != true) {
+          throw const Trouble('Bluetooth permission missing.');
+        }
+      }
+    }
+    final status = await _ble.statusStream
+        .firstWhere((s) => s != BleStatus.unknown)
+        .timeout(const Duration(seconds: 6));
+    if (status != BleStatus.ready &&
+        !(status == BleStatus.locationServicesDisabled && !_legacy)) {
+      throw const Trouble('Bluetooth is unavailable.');
+    }
+  }
 
   Future<void> _prepare() async {
     if (Platform.isAndroid) {
@@ -129,78 +158,94 @@ class Radio {
   }
 
   /// Discovers compatible `0x403d` scooters without connecting or attempting
-  /// authentication on foreign devices.
+  /// authentication on foreign devices. When [background] is true, never
+  /// prompts for permissions, scans in balanced power mode, and matches only
+  /// the saved target scooter.
   Future<DiscoveredScooter> findScooter({
     String? expectedId,
     String? expectedMac,
     required Future<String?> Function(List<DiscoveredScooter>) selectScooter,
+    bool background = false,
   }) async {
-    await _prepare();
-    final targetId = (expectedId != null && expectedId.isNotEmpty)
-        ? expectedId
-        : null;
-    final targetMac = normalizeMac(expectedMac) ?? normalizeMac(targetId);
-    final hasTarget = targetId != null || targetMac != null;
-
-    final found = <String, DiscoveredScooter>{};
     final finished = Completer<void>();
+    _activeScanCancel = finished;
+    final found = <String, DiscoveredScooter>{};
     Timer? grace;
-    final sub = _ble
-        .scanForDevices(
-          withServices: const [],
-          scanMode: ScanMode.lowLatency,
-          requireLocationServicesEnabled: _legacy,
-        )
-        .listen(
-          (d) {
-            if (finished.isCompleted || !matchesModel(d.serviceData)) {
-              return;
-            }
-            final beaconMac =
-                extractMiBeaconMac(d.serviceData) ?? normalizeMac(d.id);
-            if (hasTarget) {
-              final idMatches = targetId != null && d.id == targetId;
-              final macMatches =
-                  targetMac != null &&
-                  beaconMac != null &&
-                  beaconMac == targetMac;
-              if (!idMatches && !macMatches) return;
-            }
-            final prev = found[d.id];
-            found[d.id] = DiscoveredScooter(
-              id: d.id,
-              mac: beaconMac ?? prev?.mac,
-              name: d.name.isNotEmpty ? d.name : (prev?.name ?? ''),
-              rssi: prev == null
-                  ? d.rssi
-                  : (d.rssi > prev.rssi ? d.rssi : prev.rssi),
-            );
-            if (hasTarget) {
-              finished.complete();
-            } else {
-              grace ??= Timer(const Duration(milliseconds: 2200), () {
-                if (!finished.isCompleted) finished.complete();
-              });
-            }
-          },
-          onError: (Object _) {
-            if (!finished.isCompleted) {
-              finished.completeError(
-                const Trouble(
-                  'Scan failed. Check Bluetooth access or wait a moment before retrying.',
-                ),
-              );
-            }
-          },
-        );
+    StreamSubscription<DiscoveredDevice>? sub;
     try {
+      if (background) {
+        await _checkReadySilent();
+      } else {
+        await _prepare();
+      }
+      if (finished.isCompleted) {
+        throw const Trouble('Scan cancelled.');
+      }
+      final targetId = (expectedId != null && expectedId.isNotEmpty)
+          ? expectedId
+          : null;
+      final targetMac = normalizeMac(expectedMac) ?? normalizeMac(targetId);
+      final hasTarget = targetId != null || targetMac != null;
+      if (background && !hasTarget) {
+        throw const Trouble('No target scooter saved.');
+      }
+
+      sub = _ble
+          .scanForDevices(
+            withServices: const [],
+            scanMode: background ? ScanMode.balanced : ScanMode.lowLatency,
+            requireLocationServicesEnabled: _legacy,
+          )
+          .listen(
+            (d) {
+              if (finished.isCompleted || !matchesModel(d.serviceData)) {
+                return;
+              }
+              final beaconMac =
+                  extractMiBeaconMac(d.serviceData) ?? normalizeMac(d.id);
+              if (hasTarget) {
+                final idMatches = targetId != null && d.id == targetId;
+                final macMatches =
+                    targetMac != null &&
+                    beaconMac != null &&
+                    beaconMac == targetMac;
+                if (!idMatches && !macMatches) return;
+              }
+              final prev = found[d.id];
+              found[d.id] = DiscoveredScooter(
+                id: d.id,
+                mac: beaconMac ?? prev?.mac,
+                name: d.name.isNotEmpty ? d.name : (prev?.name ?? ''),
+                rssi: prev == null
+                    ? d.rssi
+                    : (d.rssi > prev.rssi ? d.rssi : prev.rssi),
+              );
+              if (hasTarget) {
+                finished.complete();
+              } else {
+                grace ??= Timer(const Duration(milliseconds: 2200), () {
+                  if (!finished.isCompleted) finished.complete();
+                });
+              }
+            },
+            onError: (Object _) {
+              if (!finished.isCompleted) {
+                finished.completeError(
+                  const Trouble(
+                    'Scan failed. Check Bluetooth access or wait a moment before retrying.',
+                  ),
+                );
+              }
+            },
+          );
       await finished.future.timeout(
-        const Duration(seconds: 12),
+        Duration(seconds: background ? 10 : 12),
         onTimeout: () {},
       );
     } finally {
+      if (identical(_activeScanCancel, finished)) _activeScanCancel = null;
       grace?.cancel();
-      await sub.cancel();
+      await sub?.cancel();
     }
     if (found.isEmpty) {
       throw const Trouble(
@@ -208,6 +253,9 @@ class Radio {
       );
     }
     if (found.length == 1) return found.values.single;
+    if (background) {
+      throw const Trouble('Multiple scooters nearby.');
+    }
     final ordered = found.values.toList()
       ..sort((a, b) => b.rssi.compareTo(a.rssi));
     final selectedId = await selectScooter(ordered);
@@ -226,6 +274,20 @@ class Radio {
       selectScooter:
           selectDiscovered ??
           (candidates) => select([for (final c in candidates) c.id]),
+    );
+    lastDiscovered = chosen;
+    return chosen.id;
+  }
+
+  /// Background discovery for an already-paired scooter: never prompts for
+  /// runtime permissions, uses balanced scan power, and matches only the saved
+  /// target device ID or MAC.
+  Future<String> findInBackground(String? expected) async {
+    final chosen = await findScooter(
+      expectedId: expected,
+      expectedMac: targetMac,
+      background: true,
+      selectScooter: (_) async => null,
     );
     lastDiscovered = chosen;
     return chosen.id;

@@ -32,10 +32,26 @@ internal fun Context.shortcut() = PendingIntent.getActivity(
 
 class MainActivity : FlutterActivity() {
     private var oauthChannel: MethodChannel? = null
+    private var chargeChannel: MethodChannel? = null
     private var tactileFeedback: TactileFeedback? = null
 
+    private fun stopWatchService(service: Intent = Intent(this, ChargeMonitorService::class.java)) {
+        if (ChargeMonitorService.isStarting && !ChargeMonitorService.isRunning) {
+            // Defer stop until onStartCommand calls startForeground(),
+            // avoiding ForegroundServiceDidNotStartInTimeException.
+            ChargeMonitorService.stopRequested = true
+        } else {
+            ChargeMonitorService.isStarting = false
+            ChargeMonitorService.isRunning = false
+            ChargeMonitorService.stopRequested = false
+            stopService(service)
+            cancelWatchNotification()
+        }
+    }
+
     override fun onDestroy() {
-        stopService(Intent(this, ChargeMonitorService::class.java))
+        ChargeMonitorService.onDisconnectRequested = null
+        stopWatchService()
         tactileFeedback?.dispose()
         tactileFeedback = null
         try {
@@ -91,33 +107,63 @@ class MainActivity : FlutterActivity() {
                 }
             }
         }
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "scooter/charge")
-            .setMethodCallHandler { call, result ->
-                val service = Intent(this, ChargeMonitorService::class.java)
+        val charge = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "scooter/charge")
+        chargeChannel = charge
+        ChargeMonitorService.onDisconnectRequested = {
+            runOnUiThread {
                 try {
-                    when (call.method) {
-                        "start" -> {
+                    chargeChannel?.invokeMethod("onDisconnect", null)
+                } catch (_: Throwable) {}
+            }
+        }
+        charge.setMethodCallHandler { call, result ->
+            val service = Intent(this, ChargeMonitorService::class.java)
+            try {
+                when (call.method) {
+                    "start" -> {
+                        @Suppress("UNCHECKED_CAST")
+                        val args = call.arguments as? Map<String, Any?>
+                        val title = args?.get("title") as? String
+                        val text = args?.get("text") as? String
+                        if (title != null) service.putExtra(ChargeMonitorService.EXTRA_TITLE, title)
+                        if (text != null) service.putExtra(ChargeMonitorService.EXTRA_TEXT, text)
+                        ChargeMonitorService.stopRequested = false
+                        ChargeMonitorService.isStarting = true
+                        try {
                             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                                 startForegroundService(service)
                             } else {
                                 startService(service)
                             }
                             result.success(true)
+                        } catch (e: RuntimeException) {
+                            ChargeMonitorService.isStarting = false
+                            ChargeMonitorService.stopRequested = false
+                            throw e
                         }
-                        "stop" -> {
-                            stopService(service)
-                            result.success(null)
-                        }
-                        "alert" -> {
-                            showChargeAlert(call.arguments as Int)
-                            result.success(null)
-                        }
-                        else -> result.notImplemented()
                     }
-                } catch (_: RuntimeException) {
-                    result.error("charge", "Charge notification unavailable", null)
+                    "update" -> {
+                        @Suppress("UNCHECKED_CAST")
+                        val args = call.arguments as? Map<String, Any?>
+                        val title = args?.get("title") as? String ?: ChargeMonitorService.DEFAULT_TITLE
+                        val text = args?.get("text") as? String ?: ChargeMonitorService.DEFAULT_TEXT
+                        updateWatchNotification(title, text)
+                        result.success(null)
+                    }
+                    "stop" -> {
+                        stopWatchService(service)
+                        result.success(null)
+                    }
+                    "alert" -> {
+                        showChargeAlert(call.arguments as Int)
+                        result.success(null)
+                    }
+                    else -> result.notImplemented()
                 }
+            } catch (_: RuntimeException) {
+                result.error("charge", "Scooter status notification unavailable", null)
             }
+        }
         deliverOAuthIntent(intent)
         val feedback = TactileFeedback(this)
         tactileFeedback = feedback

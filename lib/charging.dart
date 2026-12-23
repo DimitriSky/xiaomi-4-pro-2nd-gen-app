@@ -63,11 +63,47 @@ class ChargeAlert {
   }
 }
 
+/// Read-only payload shown on the persistent Android notification / lock screen.
+/// Contains no credentials, MAC addresses, or motor-unlock controls.
+class WatchNotice {
+  final String title;
+  final String text;
+  const WatchNotice({required this.title, required this.text});
+
+  @override
+  bool operator ==(Object other) =>
+      other is WatchNotice && other.title == title && other.text == text;
+
+  @override
+  int get hashCode => Object.hash(title, text);
+
+  @override
+  String toString() => 'WatchNotice($title | $text)';
+}
+
 class ChargeNotifications {
   static const _channel = MethodChannel('scooter/charge');
   bool _asked = false;
+  void Function()? _onDisconnect;
+  WatchNotice? _pendingNotice;
+
+  void attachDisconnectHandler(void Function()? handler) {
+    _onDisconnect = handler;
+    if (!Platform.isAndroid) return;
+    try {
+      _channel.setMethodCallHandler((call) async {
+        if (call.method == 'onDisconnect') {
+          _onDisconnect?.call();
+        }
+      });
+    } catch (_) {
+      /* No-op in headless tests without a binding */
+    }
+  }
 
   Future<bool> start() async {
+    final notice = _pendingNotice;
+    _pendingNotice = null;
     if (!Platform.isAndroid) return false;
     try {
       if (!await Permission.notification.isGranted) {
@@ -75,9 +111,35 @@ class ChargeNotifications {
         _asked = true;
         if (!await Permission.notification.request().isGranted) return false;
       }
-      return await _channel.invokeMethod<bool>('start') ?? false;
+      final args = notice == null
+          ? null
+          : {'title': notice.title, 'text': notice.text};
+      return await _channel.invokeMethod<bool>('start', args) ?? false;
     } on PlatformException {
       return false;
+    } on MissingPluginException {
+      return false;
+    }
+  }
+
+  Future<bool> startWatch(WatchNotice? notice) {
+    _pendingNotice = notice;
+    return start().whenComplete(() {
+      if (identical(_pendingNotice, notice)) _pendingNotice = null;
+    });
+  }
+
+  Future<void> updateWatch(WatchNotice notice) async {
+    if (!Platform.isAndroid) return;
+    try {
+      await _channel.invokeMethod<void>('update', {
+        'title': notice.title,
+        'text': notice.text,
+      });
+    } on PlatformException {
+      /* Notification channel may be disabled by user */
+    } on MissingPluginException {
+      /* No-op in tests */
     }
   }
 
@@ -95,6 +157,8 @@ class ChargeNotifications {
       await _channel.invokeMethod<void>(action, level);
     } on PlatformException {
       // The dashboard alert also works with system notifications disabled.
+    } on MissingPluginException {
+      /* No-op in tests */
     }
   }
 }
