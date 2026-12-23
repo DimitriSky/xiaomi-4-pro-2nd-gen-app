@@ -207,6 +207,62 @@ void main() {
     expect(stage(tester).ignition, 0);
   });
 
+  // The base of the thumb often brushes the bar while the thumb slides.
+  for (final wide in [false, true]) {
+    for (final palm in ['rests', 'lifts', 'is rejected', 'was there first']) {
+      testWidgets('a second touch that $palm never stops the '
+          '${wide ? 'wide' : 'round'} handle', (tester) async {
+        await open(
+          tester,
+          settings: '{"finish":"night2","look":3,"wideLatch":$wide}',
+        );
+        await demo(tester);
+        final bar = tester.getRect(latch());
+        final grip = Offset(bar.left + 42, bar.center.dy);
+        final spot = Offset(bar.right - 40, bar.bottom - 12);
+        final travel = wide ? (bar.width - 12) / 2 : bar.width - bar.height;
+        final before = palm == 'was there first'
+            ? await tester.startGesture(spot, pointer: 8)
+            : null;
+        final thumb = await tester.startGesture(grip, pointer: 7);
+        Future<void> slide(double share) async {
+          for (var i = 0; i < 10; i++) {
+            await thumb.moveBy(Offset(travel * share / 10, 0));
+            await tester.pump(const Duration(milliseconds: 16));
+          }
+        }
+
+        await slide(.4);
+        final other = before ?? await tester.startGesture(spot, pointer: 8);
+        await tester.pump(const Duration(milliseconds: 16));
+        if (palm == 'lifts') await other.up();
+        if (palm == 'is rejected') await other.cancel();
+        await slide(.5);
+        await tester.pump(const Duration(milliseconds: 200));
+        expect(stage(tester).ignition, greaterThan(.8));
+        await thumb.up();
+        if (palm == 'rests' || before != null) await other.up();
+        await tester.pumpAndSettle();
+        expect(d.data!.locked, isFalse);
+      });
+    }
+  }
+
+  testWidgets('a cancelled slide never unlocks', (tester) async {
+    await open(tester, settings: night);
+    await demo(tester);
+    final bar = tester.getRect(latch());
+    final thumb = await tester.startGesture(
+      Offset(bar.left + 42, bar.center.dy),
+    );
+    await thumb.moveBy(Offset((bar.width - bar.height) * .95, 0));
+    await tester.pump(const Duration(milliseconds: 40));
+    await thumb.cancel();
+    await tester.pumpAndSettle();
+    expect(d.data!.locked, isTrue);
+    expect(stage(tester).ignition, 0);
+  });
+
   testWidgets('every theme can be chosen and shows its own dashboard', (
     tester,
   ) async {

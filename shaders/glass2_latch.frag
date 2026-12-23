@@ -98,7 +98,7 @@ void main() {
     vec3 under = held(src);
     // Strong light keeps its colour, and the padlock keeps a calm backdrop.
     float peak = max(under.r, max(under.g, under.b));
-    under /= 1. + 1.2 * max(peak - .30, 0.);
+    under /= 1. + 1.2 * (1. - day) * max(peak - .30, 0.);
     under *= 1. - .42 * (1. - reading) * (1. - day) * smoothstep(.30, .75, peak) * exp(-dot(q, q) / (b.y * b.y * .45));
     // Letters shatter and fold back around the shoulder. This is the signature
     // of the latch, not an artefact. The middle belongs to the padlock.
@@ -108,6 +108,7 @@ void main() {
     float win = smoothstep(.60, .74, rr) * smoothstep(.94, .84, rr) * smoothstep(.35, .95, dot(n, vec2(-.42, -.907)));
     float crescent = smoothstep(.45, .95, rr) * pow(max(n.y, 0.), 1.6);
     float up = max(-n.y * .9 - n.x * .3, 0.);
+    float lit = 0.;
     vec3 lc;
     if (day < .5) {
       lc = mix(vec3(.105, .135, .148), vec3(.030, .042, .048), smoothstep(-.9, .7, v.y));
@@ -115,18 +116,22 @@ void main() {
       lc += vec3(.82, .93, .96) * (win * .34 + rim * (up * .95 + .16) + fres * up * .16);
       lc += mix(hint, from, step(.02, trail) * .6) * crescent * (.20 + .80 * glow + .5 * trail);
     } else {
-      // Porcelain, not paper: only the bevel may reach white.
-      lc = mix(vec3(.945, .957, .960), vec3(.868, .892, .900), smoothstep(-1., -.25, v.y));
-      lc = mix(lc, vec3(.815, .847, .858), smoothstep(-.25, .55, v.y));
-      lc = mix(lc, vec3(.885, .908, .915), smoothstep(.55, 1., v.y));
+      // One piece of glass in every state: a mid-tone body under a clear
+      // highlight. Only the colour changes, so nothing flares when it moves.
+      vec3 glass = mix(vec3(.836, .860, .868), vec3(.776, .810, .821), smoothstep(-.95, -.25, v.y));
+      glass = mix(glass, vec3(.832, .861, .871), smoothstep(.1, 1., v.y));
+      vec3 bright = mix(vec3(.985, .995, 1.), vec3(.86, .895, .905), smoothstep(-.9, .9, v.y));
       float k = clamp(max(under.r, max(under.g, under.b)) * .75, 0., .8);
-      lc = mix(lc, from, k) - letters * .75;
-      lc += win * .10 + rim * up * .22;
+      float ahead = (origin < .5 ? q.x : -q.x) / b.x;
+      k *= mix(1., .42, smoothstep(-.35, .95, ahead));
+      lit = k / .8;
+      lc = mix(mix(glass, bright, lit), from, k) - letters * .75;
+      lc += win * mix(.130, .42, lit) + rim * up * mix(.20, .40, lit);
       lc -= rim * max(n.y, 0.) * .16;
       lc = mix(lc, hint, crescent * (.18 + .42 * glow));
     }
     float t = length(p - touch);
-    lc += power * mix(1., .28, day) * (exp(-t * t / 900.) * .16 + rim * exp(-t * t / 1500.) * .8);
+    lc += power * mix(1., mix(.28, 1., lit), day) * (exp(-t * t / 900.) * .16 + rim * exp(-t * t / 1500.) * .8);
     rgb = mix(rgb, clamp(lc, 0., 1.), body);
     a = mix(a, 1., body);
   }

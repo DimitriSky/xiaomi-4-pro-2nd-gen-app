@@ -69,6 +69,8 @@ class LatchState extends State<Latch> with TickerProviderStateMixin {
   );
   double? _origin; // pointer position when a slide began
   double _slide = 0; // 0 at the resting end, 1 at the far end
+  int _touches = 0; // fingers on the bar now
+  bool _single = false; // one finger touched the bar and has not slid
   bool _nudge = false;
   bool? _request; // the state asked for, until the scooter answers
   String _shown = '', _next = '';
@@ -126,6 +128,7 @@ class LatchState extends State<Latch> with TickerProviderStateMixin {
     if (widget.busy || open) return;
     if ((details.localPosition.dx - lens).abs() > reach) return;
     _origin = details.globalPosition.dx;
+    _single = false;
     _feedback.start();
   }
 
@@ -166,7 +169,8 @@ class LatchState extends State<Latch> with TickerProviderStateMixin {
   }
 
   Future<void> _tap() async {
-    if (widget.busy || _origin != null) return;
+    // A palm that lifts after a slide is not a request to lock again.
+    if (widget.busy || _origin != null || !_single) return;
     if (searching) {
       Tactile.click();
       return widget.onReconnect();
@@ -316,7 +320,9 @@ class LatchState extends State<Latch> with TickerProviderStateMixin {
       size.width / 2,
       spread,
     )!;
-    final rest = widget.locked != false;
+    final grip =
+        _inset + handle.width / 2 + (widget.locked != false ? 0 : travel);
+    final reach = handle.width / 2 + 26;
     final fade = (_swap.value * 2 - 1).abs();
     final slid = _request == null ? _slide : 0.0;
     final left = (_request ?? widget.locked) != false;
@@ -437,26 +443,76 @@ class LatchState extends State<Latch> with TickerProviderStateMixin {
           ),
         Positioned.fill(
           child: Listener(
-            onPointerCancel: (_) => _cancel(),
-            child: GestureDetector(
+            onPointerDown: (_) => _single = _touches++ == 0,
+            onPointerUp: (_) => _touches--,
+            onPointerCancel: (_) => _touches--,
+            child: RawGestureDetector(
               behavior: HitTestBehavior.opaque,
-              dragStartBehavior: DragStartBehavior.down,
-              onTap: widget.busy ? null : _tap,
-              onHorizontalDragStart: widget.busy || open
-                  ? null
-                  : (e) => _start(
-                      e,
-                      _inset + handle.width / 2 + (rest ? 0 : travel),
-                      handle.width / 2 + 26,
-                    ),
-              onHorizontalDragUpdate: (e) => _move(e, travel),
-              onHorizontalDragEnd: (_) => _end(),
-              onHorizontalDragCancel: _cancel,
+              gestures: {
+                _HandleDrag: GestureRecognizerFactoryWithHandlers<_HandleDrag>(
+                  _HandleDrag.new,
+                  (drag) => drag
+                    ..grips = ((at) =>
+                        !widget.busy && !open && (at.dx - grip).abs() <= reach)
+                    ..dragStartBehavior = DragStartBehavior.down
+                    ..gestureSettings = MediaQuery.maybeGestureSettingsOf(
+                      context,
+                    )
+                    ..onStart = ((e) => _start(e, grip, reach))
+                    ..onUpdate = ((e) => _move(e, travel))
+                    ..onEnd = ((_) => _end())
+                    ..onInterrupt = _cancel
+                    ..onCancel = _cancel,
+                ),
+              },
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: widget.busy ? null : _tap,
+              ),
             ),
           ),
         ),
       ],
     );
+  }
+}
+
+/// Follows only the finger that took the handle. By default the newest touch
+/// wins, so a palm brushing the bar would freeze the handle half way.
+class _HandleDrag extends HorizontalDragGestureRecognizer {
+  bool Function(Offset position)? grips;
+
+  /// The system took the touch away. This must not count as letting go.
+  VoidCallback? onInterrupt;
+  int? _finger;
+
+  @override
+  bool isPointerAllowed(PointerEvent event) =>
+      _finger == null &&
+      (grips?.call(event.localPosition) ?? false) &&
+      super.isPointerAllowed(event);
+
+  @override
+  void addAllowedPointer(PointerDownEvent event) {
+    _finger = event.pointer;
+    super.addAllowedPointer(event);
+  }
+
+  @override
+  void handleNonAllowedPointer(PointerDownEvent event) {
+    // Other touches leave the current slide alone.
+  }
+
+  @override
+  void handleEvent(PointerEvent event) {
+    if (event is PointerCancelEvent) onInterrupt?.call();
+    super.handleEvent(event);
+  }
+
+  @override
+  void didStopTrackingLastPointer(int pointer) {
+    _finger = null;
+    super.didStopTrackingLastPointer(pointer);
   }
 }
 
