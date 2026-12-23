@@ -206,16 +206,33 @@ class PocketTrack extends CustomPainter {
   final LatchFrame f;
   final double x;
 
+  // The rim scales with the bar height. The clearance to the inside edge
+  // is fixed, including the stepped corners at both stops.
+  static const _gap = 2.35;
+  static double _rim(Size size) => size.height / 12;
+  static Path _contour(Size size, Rect r) {
+    // Use the round grip's 13-row quarter circle for both outlines.
+    final radius = size.height / 2 - _rim(size) - _gap;
+    return stepped(r, radius / 13, const [10, 7, 5, 4, 3, 2, 2, 1, 1]);
+  }
+
+  static Rect drawThumb(Canvas c, Size size, Rect bounds, {double press = 0}) {
+    final inset = _rim(size) + _gap - (size.height - bounds.height) / 2;
+    final thumb = bounds.deflate(inset + press * 1.5);
+    stamp(c, _contour(size, thumb), lcd);
+    return thumb;
+  }
+
   static void channel(Canvas c, Size size) {
     final r = Offset.zero & size;
-    final dot = size.height / 24;
+    final dot = _rim(size) / 2;
     stamp(c, stepped(r, dot, const [8, 6, 4.5, 3, 2, 1, 1, .5]), ink, depth: 1);
     stamp(
       c,
       stepped(r.deflate(dot), dot, const [7, 5, 3.5, 2, 1, .5, .5]),
       lcd,
     );
-    stamp(c, stepped(r.deflate(dot * 2), dot, const [6, 4.5, 3, 2, 1, 1]), ink);
+    stamp(c, _contour(size, r.deflate(_rim(size))), ink);
   }
 
   static void arrows(Canvas c, Offset start, {double alpha = 1}) {
@@ -241,12 +258,12 @@ class PocketTrack extends CustomPainter {
         arrows(c, Offset(f.handle.width + 17, size.height / 2), alpha: opacity);
       }
     }
-    final thumb = Rect.fromCenter(
+    final bounds = Rect.fromCenter(
       center: Offset(x, size.height / 2 + 1.5 * f.press),
       width: ui.lerpDouble(f.handle.width, size.width - f.inset * 2, spread)!,
       height: f.handle.height,
-    ).deflate(3.35 + f.press * 1.5);
-    stamp(c, capsule(thumb, thumb.height / 2, 2.5), lcd);
+    );
+    final thumb = drawThumb(c, size, bounds, press: f.press);
     // Tick across the lower edge of the moving thumb while the motor replies.
     if (f.phase >= 0 || f.flash > 0) {
       for (int i = 0; i < 5; i++) {

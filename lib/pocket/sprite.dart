@@ -64,6 +64,7 @@ class PocketScooter extends CustomPainter {
 /// through parts behind them, so even the highlights show the LCD texture.
 class _Sprite {
   static const width = 204, height = 195;
+  static const axleY = 168, tyreRadius = 22.5;
   final dots = Uint8List(width * height);
 
   void pixel(int x, int y, [bool on = true]) {
@@ -90,7 +91,6 @@ class _Sprite {
     ground();
     wheel(27, front: false);
     wheel(175, front: true);
-    mudguards();
     deck();
     fork();
     column();
@@ -144,12 +144,13 @@ class _Sprite {
   }
 
   void wheel(int cx, {required bool front}) {
+    mudguard(cx, front: front);
     // Stepped tyre, knurled shoulder, polished lip, rim, recessed hub.
     // Keep a continuous highlight between the rim and the tread.
     for (var y = -22; y <= 22; y++) {
       for (var x = -22; x <= 22; x++) {
         final r = math.sqrt(x * x + y * y);
-        if (r > 22.5) continue;
+        if (r > tyreRadius) continue;
         final check = (x + y).isEven;
         final light = y + x ~/ 2 < 2;
         final on = switch (r) {
@@ -166,68 +167,54 @@ class _Sprite {
           > 2.3 => true,
           _ => false,
         };
-        pixel(cx + x, 168 + y, on);
+        pixel(cx + x, axleY + y, on);
       }
     }
     // Bolt circle on the hub motor.
     if (front) {
       for (final d in [-8, 8]) {
-        pixel(cx + d, 168);
-        pixel(cx, 168 + d);
+        pixel(cx + d, axleY);
+        pixel(cx, axleY + d);
       }
     }
   }
 
-  void mudguards() {
-    // Rear stays and the short, ribbed cap above the front tyre.
-    for (var y = 142; y < 160; y++) {
-      final x = 42 + (y - 142) ~/ 4;
-      bar(x, y, 5);
-      if (y.isEven) pixel(x + 2, y, false);
-    }
-    // dart format off
-    const rear = [
-      0,0,0,0,0,0,0,0,1,1,1,1,2,2,2,3,3,4,4,5,6,7,8,9,10,11,12,13,
-    ];
-    // dart format on
-    for (var x = 0; x < 50; x++) {
-      final d = (x - 27).abs();
-      final y = 132 + rear[d];
-      final h = d > 21 ? 8 : 11;
-      for (var i = 0; i < h; i++) {
-        pixel(
-          x,
-          y + i,
-          x < 2 ||
-              x > 47 ||
-              i < 2 ||
-              i >= h - 4 ||
-              (i == h - 5 && x.isEven) ||
-              (i == h - 6 && x % 4 == 1) ||
-              (x > 37 && (x + i).isOdd),
-        );
+  void mudguard(int cx, {required bool front}) {
+    // Use the same axle and circle as the tyre so the daylight underneath
+    // stays even. The rear shell runs down to the deck, the front one
+    // stops just ahead of the fork. Chamfer both free ends.
+    const inner = tyreRadius + 2.5;
+    final outer = front ? 30.5 : 31.5;
+    for (var y = 9; y <= 32; y++) {
+      for (var x = front ? -10 : -27; x <= (front ? 23 : 30); x++) {
+        final r = math.sqrt(x * x + y * y);
+        final tip = front ? (y - x) * .71 : (y + x * .52) * .89;
+        final bevel = math.max(0, 1.8 - tip);
+        if (tip < 0 || r < inner + bevel || r > outer - bevel) continue;
+        final highlight =
+            tip > 2 &&
+            r > inner + 2.2 &&
+            r < outer - 1.8 &&
+            (front || x < 20 || (x + y).isEven);
+        pixel(cx + x, axleY - y, !highlight);
       }
     }
-    detail(0, 146, ['##..###', '#..#.##', '##..###', '#######', ' ######']);
-    // dart format off
-    const front = [
-      0,0,0,0,0,0,0,0,0,0,1,1,1,2,2,2,3,3,4,5,6,7,8,9,
-    ];
-    // dart format on
-    for (var x = 166; x <= 198; x++) {
-      final y = 137 + front[(x - 175).abs()];
-      final h = x > 192 ? 7 : 8;
-      for (var i = 0; i < h; i++) {
-        pixel(
-          x,
-          y + i,
-          i < 2 ||
-              i > h - 4 ||
-              x >= 197 ||
-              (i == h - 5 && x.isEven) ||
-              (x > 189 && i == 3 && x.isOdd),
-        );
-      }
+    if (!front) {
+      // Small inset rear reflector and the turned-down trailing edge.
+      detail(0, 144, [
+        '        ###',
+        '      #####',
+        '     ##..##',
+        '    ##..## ',
+        '   ##..##  ',
+        '  ##..##   ',
+        ' ###.##    ',
+        ' ######    ',
+        '.##..#     ',
+        '.##..#     ',
+        ' ######    ',
+        '  ####     ',
+      ]);
     }
   }
 
@@ -346,27 +333,17 @@ class _Sprite {
   }
 
   void cockpit() {
-    // Rubber grips with a bright top edge, brake blade and display housing.
+    // Two matching rubber grips flank the display.
     detail(112, 3, [
-      '  #########################################  ',
-      ' ########################################### ',
-      '##.........................................##',
-      '#..##...#..#..#..#..#..#..#..#..#..#..#..#.##',
-      '#.#..#..#..#..#..#..#..#..#..#..#..#..#..#.##',
-      '#..##..#..#..#..#..#..#..#..#..#..#..#..#..##',
-      '##...####.##.##.##.##.##.##.##.##.##.##.#####',
-      ' ########################################### ',
-      '  #########################################  ',
-      '   ###################################       ',
-    ]);
-    detail(146, 10, [
-      '     ######         ',
-      '     ##########     ',
-      '  #####.......###   ',
-      '  #########.....####',
-      '      ########...###',
-      '          ##########',
-      '             ###### ',
+      '  ###############################################  ',
+      ' ################################################# ',
+      '##...............................................##',
+      '#..##...#..#..#..#..#..#...#..#..#..#..#..#...##..#',
+      '#.#..#.#..#..#..#..#..#.....#..#..#..#..#..#.#..#.#',
+      '#..##...#..#..#..#..#..#...#..#..#..#..#..#...##..#',
+      '##...####.##.##.##.##.##...##.##.##.##.##.####...##',
+      ' ################################################# ',
+      '  ###############################################  ',
     ]);
     detail(129, 0, [
       '  ###########    ',

@@ -21,12 +21,9 @@ void main() {
     c.save();
     c.translate(36, 310);
     c.scale(.8);
-    PocketTrack.channel(c, const Size(360, 84));
-    stamp(
-      c,
-      capsule(const Rect.fromLTWH(9.35, 9.35, 65.3, 65.3), 32.65, 2.5),
-      lcd,
-    );
+    const size = Size(360, 84);
+    PocketTrack.channel(c, size);
+    PocketTrack.drawThumb(c, size, const Rect.fromLTWH(6, 6, 72, 72));
     drawLock(c, const Rect.fromLTWH(29, 26, 26, 32), ink, 0);
     PocketTrack.arrows(c, const Offset(89, 42));
     c.restore();

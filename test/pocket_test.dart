@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
@@ -7,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:scooter_key/appearance.dart';
 import 'package:scooter_key/controls/latch.dart';
 import 'package:scooter_key/charging.dart';
+import 'package:scooter_key/pocket/controls.dart';
 import 'package:scooter_key/pocket/sprite.dart';
 import 'package:scooter_key/pocket/panel.dart';
 import 'package:scooter_key/main.dart';
@@ -35,10 +37,30 @@ void main() {
           for (var x = 0; x < image.width; x++) alpha(x, y),
       };
       expect(shades, {0, 255});
+      // Matching grip ends, with no lever hanging below or past the bar.
+      for (var y = 3; y <= 16; y++) {
+        for (var x = 146; x <= 162; x++) {
+          expect(alpha(x, y), y <= 11 ? alpha(274 - x, y) : 0);
+        }
+        for (var x = 163; x < image.width; x++) {
+          expect(alpha(x, y), 0);
+        }
+      }
       for (final center in [27, 175]) {
         expect(alpha(center, 168), 255);
         expect(alpha(center - 1, 168), 0);
         expect(alpha(center, 190), 255);
+        // The top of each tyre stays clear of its guard.
+        for (var dx = 0; dx <= 12; dx++) {
+          final x = center + (center == 27 ? -dx : dx);
+          final tyre = 168 - math.sqrt(22.5 * 22.5 - dx * dx).floor();
+          final arch = 168 - math.sqrt(25 * 25 - dx * dx).ceil();
+          expect(alpha(x, tyre), 255);
+          expect(alpha(x, arch), 255);
+          for (var y = arch + 1; y < tyre; y++) {
+            expect(alpha(x, y), 0, reason: 'Obstructed tyre at ($x, $y)');
+          }
+        }
       }
       int leftEdge(int y) =>
           [for (int x = 130; x < 168; x++) x]
@@ -180,13 +202,58 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  for (final (wide, fill) in [(false, false), (true, false), (false, true)]) {
+  // Measure the actual painted band between the light rim and the grip.
+  // The two bar heights have different rim thicknesses.
+  Future<void> checkClearance(
+    WidgetTester tester, {
+    required bool right,
+  }) async {
+    final paint = find.byWidgetPredicate(
+      (w) => w is CustomPaint && w.painter is PocketTrack,
+    );
+    final track = tester.widget<CustomPaint>(paint).painter! as PocketTrack;
+    final size = tester.getSize(paint);
+    await tester.runAsync(() async {
+      const scale = 4.0;
+      final width = (size.width * scale).round();
+      final height = (size.height * scale).round();
+      final recorder = ui.PictureRecorder();
+      track.paint(Canvas(recorder)..scale(scale), size);
+      final picture = recorder.endRecording();
+      final image = await picture.toImage(width, height);
+      final bytes = await image.toByteData(format: ui.ImageByteFormat.rawRgba);
+      image.dispose();
+      picture.dispose();
+      bool dark(int x, int y) => bytes!.getUint8((y * width + x) * 4) < 128;
+      void check(bool Function(int) at) {
+        final samples = Iterable<int>.generate(height ~/ 3);
+        final band = samples
+            .skipWhile(at)
+            .skipWhile((i) => !at(i))
+            .takeWhile(at);
+        expect(band.length / scale, closeTo(2.35, 1 / scale));
+      }
+
+      final x = (track.x * scale).round();
+      check((i) => dark(x, i));
+      check((i) => dark(x, height - 1 - i));
+      check((i) => dark(right ? width - 1 - i : i, height ~/ 2));
+    });
+  }
+
+  for (final (wide, fill) in [
+    (false, false),
+    (true, false),
+    (false, true),
+    (true, true),
+  ]) {
     testWidgets('Pocket slide and tap, wide $wide, fill $fill', (tester) async {
       await open(
         tester,
         settings: saved(wide: wide, fill: fill),
       );
       await demo(tester);
+      await checkClearance(tester, right: false);
       final latch = find.byType(Latch);
       final bar = tester.getRect(latch);
       final start = Offset(bar.left + 42, bar.center.dy);
@@ -201,6 +268,7 @@ void main() {
       await finger.up();
       await tester.pumpAndSettle();
       expect(d.data!.locked, isFalse);
+      await checkClearance(tester, right: true);
       await shoot(tester, 'pocket-demo-$wide-$fill');
       await tester.tap(latch);
       await tester.pumpAndSettle();
