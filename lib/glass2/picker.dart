@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
@@ -10,9 +11,43 @@ import 'look.dart';
 import 'slab.dart';
 import 'stage.dart';
 
+/// The gutters scroll with the options, leaving the full viewport touchable.
+class ThemeStrip extends StatelessWidget {
+  const ThemeStrip({
+    super.key,
+    required this.inset,
+    required this.minWidth,
+    required this.child,
+  });
+
+  final EdgeInsets inset;
+  final double minWidth;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, box) => SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      primary: false,
+      clipBehavior: Clip.none,
+      padding: inset,
+      child: SizedBox(
+        width: math.max(box.maxWidth - inset.horizontal, minWidth),
+        child: child,
+      ),
+    ),
+  );
+}
+
 /// Small live pictures of each theme, with day and night underneath.
 class ThemePicker extends StatelessWidget {
-  const ThemePicker({super.key, required this.value, required this.onChanged});
+  const ThemePicker({
+    super.key,
+    required this.inset,
+    required this.value,
+    required this.onChanged,
+  });
+  final EdgeInsets inset;
   final Finish value;
   final ValueChanged<Finish> onChanged;
 
@@ -20,68 +55,78 @@ class ThemePicker extends StatelessWidget {
   Widget build(BuildContext context) {
     final f = context.finish;
     final day = value.day;
+    final options = [
+      ('Glass v2', day ? Finish.day2 : Finish.night2),
+      ('Glass', day ? Finish.light : Finish.dark),
+      ('Original', Finish.original),
+    ];
+    const gap = 10.0;
+    const cardWidth = 132.0;
     return Column(
       children: [
-        Row(
-          children: [
-            for (final (i, (name, option)) in [
-              ('Glass v2', day ? Finish.day2 : Finish.night2),
-              ('Glass', day ? Finish.light : Finish.dark),
-              ('Original', Finish.original),
-            ].indexed) ...[
-              if (i > 0) const SizedBox(width: 10),
-              Expanded(
-                child: Semantics(
-                  button: true,
-                  selected: option == value,
-                  child: GestureDetector(
-                    behavior: HitTestBehavior.opaque,
-                    onTap: () => onChanged(option),
-                    child: Slab(
-                      radius: 22,
-                      selected: option == value,
-                      padding: const EdgeInsets.all(6),
-                      child: Column(
-                        children: [
-                          ClipRRect(
-                            borderRadius: BorderRadius.circular(17),
-                            child: AspectRatio(
-                              aspectRatio: .92,
-                              child: ExcludeSemantics(
-                                child: _Thumbnail(option),
+        ThemeStrip(
+          inset: inset,
+          minWidth: cardWidth * options.length + gap * (options.length - 1),
+          child: Row(
+            children: [
+              for (final (i, (name, option)) in options.indexed) ...[
+                if (i > 0) const SizedBox(width: gap),
+                Expanded(
+                  child: Semantics(
+                    button: true,
+                    selected: option == value,
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: () => onChanged(option),
+                      child: Slab(
+                        radius: 22,
+                        selected: option == value,
+                        padding: const EdgeInsets.all(6),
+                        child: Column(
+                          children: [
+                            ClipRRect(
+                              borderRadius: BorderRadius.circular(17),
+                              child: AspectRatio(
+                                aspectRatio: .92,
+                                child: ExcludeSemantics(
+                                  child: _Thumbnail(option),
+                                ),
                               ),
                             ),
-                          ),
-                          const SizedBox(height: 8),
-                          FittedBox(
-                            fit: BoxFit.scaleDown,
-                            child: Text(
-                              name,
-                              style: mona(
-                                13.5,
-                                weight: option == value ? 620 : 480,
-                                color: option == value ? f.text : f.secondary,
+                            const SizedBox(height: 8),
+                            FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Text(
+                                name,
+                                style: mona(
+                                  13.5,
+                                  weight: option == value ? 620 : 480,
+                                  color: option == value ? f.text : f.secondary,
+                                ),
                               ),
                             ),
-                          ),
-                          const SizedBox(height: 5),
-                        ],
+                            const SizedBox(height: 5),
+                          ],
+                        ),
                       ),
                     ),
                   ),
                 ),
-              ),
+              ],
             ],
-          ],
+          ),
         ),
         const SizedBox(height: 10),
-        Choice(
-          options: const [
-            (Finish.night2, 'Night', Icons.nightlight_round),
-            (Finish.day2, 'Day', Icons.wb_sunny_rounded),
-          ],
-          value: value,
-          onChanged: onChanged,
+        Padding(
+          padding: inset,
+          child: Choice(
+            options: const [
+              (Finish.night2, 'Night', Icons.nightlight_round),
+              (Finish.day2, 'Day', Icons.wb_sunny_rounded),
+            ],
+            value: value,
+            onChanged: onChanged,
+          ),
         ),
       ],
     );

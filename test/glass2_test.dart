@@ -11,6 +11,7 @@ import 'package:scooter_key/feedback.dart';
 import 'package:scooter_key/glass.dart';
 import 'package:scooter_key/glass2/latch.dart';
 import 'package:scooter_key/glass2/mark.dart';
+import 'package:scooter_key/glass2/picker.dart';
 import 'package:scooter_key/glass2/stage.dart';
 import 'package:scooter_key/main.dart';
 import 'package:scooter_key/scooter.dart';
@@ -262,6 +263,74 @@ void main() {
     expect(d.data!.locked, isTrue);
     expect(stage(tester).ignition, 0);
   });
+
+  testWidgets(
+    'theme cards scroll from screen edges without selecting or shifting the page',
+    (tester) async {
+      await open(tester);
+      await demo(tester);
+      await tester.tap(find.byTooltip('Settings'));
+      await tester.pumpAndSettle();
+
+      final strip = find.byType(ThemeStrip);
+      final viewport = tester.getRect(strip);
+      final mode = find.byType(Choice<Finish>);
+      final toggle = tester.getRect(mode);
+      final first = find.text('Glass v2');
+      final last = find.text('Original');
+      final initial = tester.getCenter(first);
+      expect(viewport.left, 0);
+      expect(viewport.right, tester.view.physicalSize.width);
+      expect(toggle.left, 20);
+      expect(toggle.right, viewport.right - 20);
+      expect(tester.getRect(last).right, greaterThan(viewport.right));
+
+      // Start in the margin that used to sit outside the picker.
+      await tester.dragFrom(
+        viewport.centerRight - const Offset(5, 0),
+        const Offset(-220, 0),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.getRect(first).left, lessThan(20));
+      expect(tester.getRect(last).right, lessThan(viewport.right - 20));
+      expect(tester.getRect(mode), toggle);
+      expect(d.preferences.finish, Finish.night2);
+      await shoot(tester, 'appearance-end');
+
+      await tester.dragFrom(
+        viewport.centerLeft + const Offset(5, 0),
+        const Offset(220, 0),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.getCenter(first), initial);
+      expect(d.preferences.finish, Finish.night2);
+
+      await tester.dragFrom(viewport.center, const Offset(0, -115));
+      await tester.pumpAndSettle();
+      expect(tester.getCenter(first).dx, initial.dx);
+      expect(tester.getCenter(first).dy, lessThan(initial.dy));
+      expect(d.preferences.finish, Finish.night2);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'the theme strip stays full width on a tablet while other settings stay centered',
+    (tester) async {
+      await open(tester, size: const Size(820, 1180));
+      await tester.tap(find.byTooltip('Settings'));
+      await tester.pumpAndSettle();
+      final strip = tester.getRect(find.byType(ThemeStrip));
+      final mode = tester.getRect(find.byType(Choice<Finish>));
+      expect(strip.width, 820);
+      expect(mode.width, 480);
+      expect(mode.center.dx, strip.center.dx);
+      expect(
+        tester.getCenter(find.text('Glass')).dx,
+        closeTo(strip.center.dx, .01),
+      );
+    },
+  );
 
   testWidgets('every theme can be chosen and shows its own dashboard', (
     tester,

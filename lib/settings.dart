@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:permission_handler/permission_handler.dart';
@@ -185,171 +186,192 @@ class _DashboardSettingsState extends State<DashboardSettings> {
       title: 'Settings',
       body: SafeArea(
         bottom: false,
-        child: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 520),
-            child: ListView(
-              padding: EdgeInsets.fromLTRB(
-                20,
-                10,
-                20,
-                MediaQuery.paddingOf(context).bottom + 24,
-              ),
+        left: false,
+        right: false,
+        child: LayoutBuilder(
+          builder: (context, box) {
+            final safe = MediaQuery.paddingOf(context);
+            // The settings column stays centered. Only the theme strip can
+            // scroll across its margins, all the way to the screen edges.
+            final gutter = math.max(
+              20.0,
+              (box.maxWidth - safe.horizontal - 480) / 2,
+            );
+            final inset = EdgeInsets.only(
+              left: safe.left + gutter,
+              right: safe.right + gutter,
+            );
+            Iterable<Widget> padded(List<Widget> items) =>
+                items.map((child) => Padding(padding: inset, child: child));
+
+            return ListView(
+              padding: EdgeInsets.only(top: 10, bottom: safe.bottom + 24),
               children: [
-                ListenableBuilder(
-                  listenable: d,
-                  builder: (_, _) => _RangeStepper(
-                    divider: divider,
-                    raw: d.data?.range,
-                    onChanged: (v) => change(() => divider = v),
+                ...padded([
+                  ListenableBuilder(
+                    listenable: d,
+                    builder: (_, _) => _RangeStepper(
+                      divider: divider,
+                      raw: d.data?.range,
+                      onChanged: (v) => change(() => divider = v),
+                    ),
                   ),
-                ),
-                section('Appearance'),
+                  section('Appearance'),
+                ]),
                 if (v2)
                   ThemePicker(
+                    inset: inset,
                     value: finish,
                     onChanged: (v) => change(() => finish = v),
                   )
                 else
-                  _ThemeSelector(
-                    value: finish,
-                    onChanged: (v) => change(() => finish = v),
-                  ),
-                const SizedBox(height: 12),
-                group([
-                  // Glass v2 has one latch, so there is nothing to switch off.
-                  if (!v2) toggle('Glass controls', glass, (v) => glass = v),
-                  toggle(
-                    v2 ? 'Light on Lock' : 'Blue light on Lock',
-                    lockLight,
-                    (v) => lockLight = v,
-                    color: v2 ? Glow.of(true, context.finish.day) : lockBlue,
-                    enabled: glass || v2,
-                  ),
-                  toggle(
-                    v2 ? 'Light on Unlock' : 'Green light on Unlock',
-                    unlockLight,
-                    (v) => unlockLight = v,
-                    color: v2
-                        ? Glow.of(false, context.finish.day)
-                        : unlockGreen,
-                    enabled: glass || v2,
-                  ),
-                  Divider(height: 1, color: context.finish.rule),
-                  toggle(
-                    'Show battery details on dashboard',
-                    showBattery,
-                    (v) => showBattery = v,
-                  ),
-                ]),
-                const SizedBox(height: 14),
-                ListenableBuilder(
-                  listenable: d,
-                  builder: (_, _) => v2
-                      ? SurfacePanel(child: Metrics(d.stats))
-                      : BatteryDetails(d.stats),
-                ),
-                if (v2) ...[
-                  section('Motor control'),
-                  LatchOptions(
-                    dashboard: d,
-                    wide: wideLatch,
-                    fill: fillUnlocked,
-                    onWide: (v) => change(() => wideLatch = v),
-                    toggle: toggle(
-                      'Full-width Lock button',
-                      fillUnlocked,
-                      (v) => fillUnlocked = v,
-                      hint: 'Fills the bar while unlocked, then shrinks into the handle as it locks.',
+                  ThemeStrip(
+                    inset: inset,
+                    minWidth: 10 + 84.0 * _ThemeSelector._options.length,
+                    child: _ThemeSelector(
+                      value: finish,
+                      onChanged: (v) => change(() => finish = v),
                     ),
                   ),
-                  section('Logo'),
-                  LogoOptions(
-                    front: frontWheelLogo,
-                    motion: logoMotion,
-                    onFront: (v) => change(() => frontWheelLogo = v),
-                    toggle: toggle(
-                      'Animated letters',
-                      logoMotion,
-                      (v) => logoMotion = v,
+                ...padded([
+                  const SizedBox(height: 12),
+                  group([
+                    // Glass v2 has one latch, so there is nothing to switch off.
+                    if (!v2) toggle('Glass controls', glass, (v) => glass = v),
+                    toggle(
+                      v2 ? 'Light on Lock' : 'Blue light on Lock',
+                      lockLight,
+                      (v) => lockLight = v,
+                      color: v2 ? Glow.of(true, context.finish.day) : lockBlue,
+                      enabled: glass || v2,
                     ),
+                    toggle(
+                      v2 ? 'Light on Unlock' : 'Green light on Unlock',
+                      unlockLight,
+                      (v) => unlockLight = v,
+                      color: v2
+                          ? Glow.of(false, context.finish.day)
+                          : unlockGreen,
+                      enabled: glass || v2,
+                    ),
+                    Divider(height: 1, color: context.finish.rule),
+                    toggle(
+                      'Show battery details on dashboard',
+                      showBattery,
+                      (v) => showBattery = v,
+                    ),
+                  ]),
+                  const SizedBox(height: 14),
+                  ListenableBuilder(
+                    listenable: d,
+                    builder: (_, _) => v2
+                        ? SurfacePanel(child: Metrics(d.stats))
+                        : BatteryDetails(d.stats),
                   ),
-                ],
-                section('Motor sounds'),
-                group([
-                  // Two columns. Choosing a sound plays it.
-                  for (
-                    var row = 0;
-                    row < MotorSound.columns.first.length;
-                    row++
-                  )
+                  if (v2) ...[
+                    section('Motor control'),
+                    LatchOptions(
+                      dashboard: d,
+                      wide: wideLatch,
+                      fill: fillUnlocked,
+                      onWide: (v) => change(() => wideLatch = v),
+                      toggle: toggle(
+                        'Full-width Lock button',
+                        fillUnlocked,
+                        (v) => fillUnlocked = v,
+                        hint: 'Fills the bar while unlocked, then shrinks into the handle as it locks.',
+                      ),
+                    ),
+                    section('Logo'),
+                    LogoOptions(
+                      front: frontWheelLogo,
+                      motion: logoMotion,
+                      onFront: (v) => change(() => frontWheelLogo = v),
+                      toggle: toggle(
+                        'Animated letters',
+                        logoMotion,
+                        (v) => logoMotion = v,
+                      ),
+                    ),
+                  ],
+                  section('Motor sounds'),
+                  group([
+                    // Two columns. Choosing a sound plays it.
+                    for (
+                      var row = 0;
+                      row < MotorSound.columns.first.length;
+                      row++
+                    )
+                      Row(
+                        children: [
+                          for (final column in MotorSound.columns)
+                            Expanded(
+                              child: _SoundOption(
+                                option: column[row],
+                                value: sound,
+                                onChanged: (v) => change(
+                                  () => sound = v,
+                                  sound: () => v.lock,
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    Divider(height: 1, color: context.finish.rule),
                     Row(
                       children: [
-                        for (final column in MotorSound.columns)
+                        for (final lock in [true, false])
                           Expanded(
-                            child: _SoundOption(
-                              option: column[row],
-                              value: sound,
-                              onChanged: (v) =>
-                                  change(() => sound = v, sound: () => v.lock),
+                            child: TextButton.icon(
+                              onPressed: () {
+                                Pulse.tap.play();
+                                (lock ? sound.lock : sound.unlock).play();
+                              },
+                              icon: const Icon(
+                                Icons.play_arrow_rounded,
+                                size: 18,
+                              ),
+                              label: Text(
+                                lock ? 'Play lock' : 'Play unlock',
+                                textAlign: TextAlign.center,
+                              ),
                             ),
                           ),
                       ],
                     ),
-                  Divider(height: 1, color: context.finish.rule),
-                  Row(
-                    children: [
-                      for (final lock in [true, false])
-                        Expanded(
-                          child: TextButton.icon(
-                            onPressed: () {
-                              Pulse.tap.play();
-                              (lock ? sound.lock : sound.unlock).play();
-                            },
-                            icon: const Icon(
-                              Icons.play_arrow_rounded,
-                              size: 18,
-                            ),
-                            label: Text(
-                              lock ? 'Play lock' : 'Play unlock',
-                              textAlign: TextAlign.center,
-                            ),
-                          ),
-                        ),
-                    ],
-                  ),
-                ]),
-                section('Notifications'),
-                group([
-                  toggle(
-                    '90% charge alert',
-                    alerts,
-                    (v) => alerts = v,
-                    hint: Platform.isAndroid
-                        ? 'Open ScooterKey while charging. Allow notifications and stay in Bluetooth range for screen-off alerts.'
-                        : 'Keep ScooterKey open and stay in Bluetooth range while charging.',
-                  ),
-                  if (Platform.isAndroid && alerts)
-                    TextButton(
-                      onPressed: Tactile.button(openAppSettings),
-                      child: const Text('Notification permissions'),
-                    ),
-                ]),
-                if (!d.demo) ...[
-                  const SizedBox(height: 16),
-                  group([
-                    ListTile(
-                      contentPadding: EdgeInsets.zero,
-                      leading: const Icon(Icons.key_rounded),
-                      title: const Text('Key settings'),
-                      trailing: const Icon(Icons.chevron_right_rounded),
-                      onTap: Tactile.button(widget.onKeySettings),
-                    ),
                   ]),
-                ],
+                  section('Notifications'),
+                  group([
+                    toggle(
+                      '90% charge alert',
+                      alerts,
+                      (v) => alerts = v,
+                      hint: Platform.isAndroid
+                          ? 'Open ScooterKey while charging. Allow notifications and stay in Bluetooth range for screen-off alerts.'
+                          : 'Keep ScooterKey open and stay in Bluetooth range while charging.',
+                    ),
+                    if (Platform.isAndroid && alerts)
+                      TextButton(
+                        onPressed: Tactile.button(openAppSettings),
+                        child: const Text('Notification permissions'),
+                      ),
+                  ]),
+                  if (!d.demo) ...[
+                    const SizedBox(height: 16),
+                    group([
+                      ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        leading: const Icon(Icons.key_rounded),
+                        title: const Text('Key settings'),
+                        trailing: const Icon(Icons.chevron_right_rounded),
+                        onTap: Tactile.button(widget.onKeySettings),
+                      ),
+                    ]),
+                  ],
+                ]),
               ],
-            ),
-          ),
+            );
+          },
         ),
       ),
     );
