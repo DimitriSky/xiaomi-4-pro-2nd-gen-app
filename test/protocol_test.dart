@@ -156,28 +156,19 @@ void main() {
       false,
     );
 
-    // Frame control 0x5510 includes MAC bit (0x0010), PID 0x403d, reversed MAC.
-    final beacon = [
-      0x10,
-      0x55,
-      0x3d,
-      0x40,
-      0x07,
-      0x88,
-      0xde,
-      0xde,
-      0x5c,
-      0x19,
-      0x2c,
-    ];
-    expect(extractMiBeaconMac({s: beacon}), '2C:19:5C:DE:DE:88');
+    // Frame control 0x5510 includes MAC bit (0x0010), PID 0x403d.
+    // Synthetic locally administered address, in reverse order on the wire.
+    const address = '02:11:22:33:44:AB';
+    const reversedAddress = [0xab, 0x44, 0x33, 0x22, 0x11, 0x02];
+    final beacon = [0x10, 0x55, 0x3d, 0x40, 0x07, ...reversedAddress];
+    expect(extractMiBeaconMac({s: beacon}), address);
     expect(
       extractMiBeaconMac({
-        s: [0x00, 0x55, 0x3d, 0x40, 0x07, 0x88, 0xde, 0xde, 0x5c, 0x19, 0x2c],
+        s: [0x00, 0x55, 0x3d, 0x40, 0x07, ...reversedAddress],
       }),
       isNull,
     );
-    expect(normalizeMac('2c-19-5c-de-de-88'), '2C:19:5C:DE:DE:88');
+    expect(normalizeMac('02-11-22-33-44-ab'), address);
     expect(normalizeMac('not-a-mac-uuid'), isNull);
   });
 
