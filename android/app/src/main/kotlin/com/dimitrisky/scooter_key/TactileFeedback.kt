@@ -37,6 +37,13 @@ internal class TactileFeedback(private val activity: Activity) : MethodChannel.M
     private val audioManager = activity.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
     private val executor = Executors.newSingleThreadExecutor()
 
+    // Android playback capture excludes the system touch-sound usage. Keep
+    // these short effects on the media stream, separate from vibration.
+    private val soundAttributes = AudioAttributes.Builder()
+        .setUsage(AudioAttributes.USAGE_MEDIA)
+        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+        .build()
+
     private var lastTick = -1
     private var vibrating = false
     private val activeTracks = ArrayDeque<AudioTrack>(6)
@@ -161,17 +168,13 @@ internal class TactileFeedback(private val activity: Activity) : MethodChannel.M
     private fun playPcm(pcm: ShortArray) {
         try {
             val byteLen = pcm.size * 2
-            val attrs = AudioAttributes.Builder()
-                .setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
-                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                .build()
             val format = AudioFormat.Builder()
                 .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
                 .setSampleRate(sampleRate)
                 .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
                 .build()
             val track = AudioTrack.Builder()
-                .setAudioAttributes(attrs)
+                .setAudioAttributes(soundAttributes)
                 .setAudioFormat(format)
                 .setBufferSizeInBytes(byteLen)
                 .setTransferMode(AudioTrack.MODE_STATIC)
@@ -195,7 +198,10 @@ internal class TactileFeedback(private val activity: Activity) : MethodChannel.M
 
     private fun render(vararg notes: Note): ShortArray {
         val totalSeconds = notes.maxOf { it.delay + it.attack + it.decay * 8.0 }
-        val totalSamples = max(64, (totalSeconds * sampleRate).roundToInt())
+        // Leave a silent tail on the shortest clicks. A static track that
+        // ends in one or two mixer periods can disappear from playback capture.
+        // The attack still starts at sample zero.
+        val totalSamples = max(sampleRate / 10, (totalSeconds * sampleRate).roundToInt())
         val mix = DoubleArray(totalSamples)
         for (n in notes) {
             val startIdx = (n.delay * sampleRate).roundToInt()

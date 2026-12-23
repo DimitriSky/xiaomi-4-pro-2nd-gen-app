@@ -16,6 +16,7 @@
     <uses-permission-sdk-23 android:name="android.permission.ACCESS_FINE_LOCATION" android:maxSdkVersion="30" tools:replace="android:maxSdkVersion" />
     <uses-permission-sdk-23 android:name="android.permission.ACCESS_COARSE_LOCATION" android:maxSdkVersion="30" tools:replace="android:maxSdkVersion" />
     <application
+        android:allowAudioPlaybackCapture="true"
         android:allowBackup="false"
         android:label="ScooterKey"
         android:name="${applicationName}"
