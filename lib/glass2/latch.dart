@@ -71,6 +71,7 @@ class LatchState extends State<Latch> with TickerProviderStateMixin {
   double _slide = 0; // 0 at the resting end, 1 at the far end
   int _touches = 0; // fingers on the bar now
   bool _single = false; // one finger touched the bar and has not slid
+  bool _canStart = false; // grip taken in the current motor state
   bool _nudge = false;
   bool? _request; // the state asked for, until the scooter answers
   String _shown = '', _next = '';
@@ -89,7 +90,14 @@ class LatchState extends State<Latch> with TickerProviderStateMixin {
   @override
   void didUpdateWidget(Latch oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.busy != widget.busy && widget.busy) _cancel(quiet: true);
+    // A background status update can change which action the bar offers.
+    // Releasing a finger from the previous state must not invoke the new one.
+    if (oldWidget.busy != widget.busy || oldWidget.locked != widget.locked) {
+      _single = false;
+      _canStart = false;
+      _nudge = false;
+      _cancel(quiet: true);
+    }
     if (!widget.busy && (oldWidget.busy || oldWidget.locked != widget.locked)) {
       _request = null;
       if (widget.drag.value != 0) widget.drag.value = 0;
@@ -124,9 +132,9 @@ class LatchState extends State<Latch> with TickerProviderStateMixin {
     if (!widget.busy) widget.drag.value = 0;
   }
 
-  void _start(DragStartDetails details, double lens, double reach) {
-    if (widget.busy || open) return;
-    if ((details.localPosition.dx - lens).abs() > reach) return;
+  void _start(DragStartDetails details) {
+    if (!_canStart || widget.busy || open) return;
+    _nudge = false;
     _origin = details.globalPosition.dx;
     _single = false;
     _feedback.start();
@@ -185,7 +193,7 @@ class LatchState extends State<Latch> with TickerProviderStateMixin {
     if (_nudge) return;
     setState(() => _nudge = true);
     await Future<void>.delayed(const Duration(milliseconds: 130));
-    if (mounted) setState(() => _nudge = false);
+    if (mounted && _nudge) setState(() => _nudge = false);
   }
 
   String get _text {
@@ -240,7 +248,7 @@ class LatchState extends State<Latch> with TickerProviderStateMixin {
               height,
             );
             final travel = size.width - handle.width - 2 * _inset;
-            return AnimatedBuilder(
+            final visual = AnimatedBuilder(
               animation: Listenable.merge([_flash, _swap]),
               builder: (context, _) {
                 _write(_text);
@@ -288,7 +296,49 @@ class LatchState extends State<Latch> with TickerProviderStateMixin {
                 );
               },
             );
+            return _input(context, handle.width, travel, visual);
           },
+        ),
+      ),
+    );
+  }
+
+  // Keep the recognizers mounted above the changing paint layers. Removing
+  // the halo or full-width label must never dispose a drag in progress.
+  Widget _input(
+    BuildContext context,
+    double width,
+    double travel,
+    Widget child,
+  ) {
+    final grip = _inset + width / 2 + (widget.locked != false ? 0 : travel);
+    final reach = width / 2 + 26;
+    return Listener(
+      onPointerDown: (_) => _single = _touches++ == 0,
+      onPointerUp: (_) => _touches--,
+      onPointerCancel: (_) => _touches--,
+      child: RawGestureDetector(
+        behavior: HitTestBehavior.opaque,
+        gestures: {
+          _HandleDrag: GestureRecognizerFactoryWithHandlers<_HandleDrag>(
+            _HandleDrag.new,
+            (drag) => drag
+              ..grips = ((at) =>
+                  !widget.busy && !open && (at.dx - grip).abs() <= reach)
+              ..dragStartBehavior = DragStartBehavior.down
+              ..gestureSettings = MediaQuery.maybeGestureSettingsOf(context)
+              ..onDown = ((_) => _canStart = true)
+              ..onStart = _start
+              ..onUpdate = ((e) => _move(e, travel))
+              ..onEnd = ((_) => _end())
+              ..onInterrupt = _cancel
+              ..onCancel = _cancel,
+          ),
+        },
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: widget.busy ? null : _tap,
+          child: child,
         ),
       ),
     );
@@ -320,9 +370,6 @@ class LatchState extends State<Latch> with TickerProviderStateMixin {
       size.width / 2,
       spread,
     )!;
-    final grip =
-        _inset + handle.width / 2 + (widget.locked != false ? 0 : travel);
-    final reach = handle.width / 2 + 26;
     final fade = (_swap.value * 2 - 1).abs();
     final slid = _request == null ? _slide : 0.0;
     final left = (_request ?? widget.locked) != false;
@@ -443,37 +490,6 @@ class LatchState extends State<Latch> with TickerProviderStateMixin {
               ),
             ),
           ),
-        Positioned.fill(
-          child: Listener(
-            onPointerDown: (_) => _single = _touches++ == 0,
-            onPointerUp: (_) => _touches--,
-            onPointerCancel: (_) => _touches--,
-            child: RawGestureDetector(
-              behavior: HitTestBehavior.opaque,
-              gestures: {
-                _HandleDrag: GestureRecognizerFactoryWithHandlers<_HandleDrag>(
-                  _HandleDrag.new,
-                  (drag) => drag
-                    ..grips = ((at) =>
-                        !widget.busy && !open && (at.dx - grip).abs() <= reach)
-                    ..dragStartBehavior = DragStartBehavior.down
-                    ..gestureSettings = MediaQuery.maybeGestureSettingsOf(
-                      context,
-                    )
-                    ..onStart = ((e) => _start(e, grip, reach))
-                    ..onUpdate = ((e) => _move(e, travel))
-                    ..onEnd = ((_) => _end())
-                    ..onInterrupt = _cancel
-                    ..onCancel = _cancel,
-                ),
-              },
-              child: GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onTap: widget.busy ? null : _tap,
-              ),
-            ),
-          ),
-        ),
       ],
     );
   }
