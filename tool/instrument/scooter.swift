@@ -3,7 +3,7 @@
 //   scooter out.raw WIDTH HEIGHT PIXELS_PER_METRE YAW
 //
 // Output, per pixel, 4 floats: distance towards the viewer in metres, part
-// number (0 is empty), two spare. bake.py turns it into a relief.
+// number (0 is empty), two spare. engrave.py turns it into a drawing.
 import Foundation
 import Metal
 
@@ -56,7 +56,7 @@ static float2 parts(float3 p) {
   g = near(g, box(p - float3(-.075, .162, 0), float3(.272, .0055, .066), .004), 45);   // rubber mat
   g = near(g, box(p - float3(-.075, .137, .070), float3(.215, .0065, .006), .003), 46); // side reflector
   float neck = 1e3; float3 a = d1;
-  for (int i = 1; i <= 7; i++) { float3 e = bez(i / 7.0); neck = min(neck, cap(p, a, e, .027)); a = e; }
+  for (int i = 1; i <= 40; i++) { float3 e = bez(i / 40.0); neck = min(neck, cap(p, a, e, .027)); a = e; }
   g = near(g, neck, 47);
   float3 up = normalize(top - crown);
   g = near(g, cap(p, crown, top, .0225), 48);                                    // stem
@@ -75,7 +75,7 @@ static float2 parts(float3 p) {
   g = near(g, disc((p - lamp - float3(.022, 0, 0)).zyx, .0195, .008, .003), 58);
   float cable = 1e3; float3 c0 = top + float3(.020, -.012, .04), c3 = crown + up * .14 + float3(.020, 0, .012);
   float3 c1 = c0 + float3(.075, -.05, 0), c2 = c3 + float3(.045, .30, 0), last = c0;
-  for (int i = 1; i <= 10; i++) { float t = i / 10.0, u = 1 - t;
+  for (int i = 1; i <= 48; i++) { float t = i / 48.0, u = 1 - t;
     float3 e = c0 * u * u * u + c1 * 3 * u * u * t + c2 * 3 * u * t * t + c3 * t * t * t; cable = min(cable, cap(p, last, e, .0036)); last = e; }
   g = near(g, cable, 59);
   return g; }

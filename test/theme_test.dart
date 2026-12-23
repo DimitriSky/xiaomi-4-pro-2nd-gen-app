@@ -239,7 +239,7 @@ void main() {
             .isNotEmpty,
       );
       final scooter = images.where(
-        (image) => image.width == 1116 && image.height == 954,
+        (image) => image.width == 1047 && image.height == 1035,
       );
       expect(scooter, hasLength(1));
       expect(scooter.single.debugDisposed, isTrue);

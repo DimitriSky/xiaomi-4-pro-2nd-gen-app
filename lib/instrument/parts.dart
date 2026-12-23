@@ -476,7 +476,9 @@ class SteelRocker extends CustomPainter {
 class SteelScooter extends CustomPainter {
   final Machined parts;
   const SteelScooter(this.parts);
-  static const size = Size(372, 318);
+
+  /// The size of the drawing in dp, with a small margin around it.
+  static const size = Size(349, 345);
 
   @override
   void paint(Canvas canvas, Size size) =>

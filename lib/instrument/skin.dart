@@ -68,19 +68,19 @@ class InstrumentSkin extends Skin {
     ValueNotifier<double> drag,
     bool feather,
   ) => Positioned(
-    left: 9,
-    bottom: 34,
-    width: 372,
-    height: 318,
+    left: 46,
+    bottom: 40,
+    width: 330,
+    height: 330 / SteelScooter.size.aspectRatio,
     child: CustomPaint(painter: SteelScooter(Machined.of(context))),
   );
 
   @override
   Widget keyPicture(BuildContext context, Dashboard d) => Positioned(
-    right: 0,
-    bottom: 6,
-    width: 200,
-    height: 200 * 318 / 372,
+    right: 6,
+    bottom: 8,
+    width: 180,
+    height: 180 / SteelScooter.size.aspectRatio,
     child: CustomPaint(painter: SteelScooter(Machined.of(context))),
   );
 

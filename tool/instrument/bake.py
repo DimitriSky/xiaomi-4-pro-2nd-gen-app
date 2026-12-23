@@ -2,12 +2,15 @@
 """Machined parts of the Instrument theme.
 
 Every part is a height map drawn with formulas, lit by trace.swift and saved
-to assets/instrument. Sizes are in dp at three pixels per dp.
+to assets/instrument. The scooter is an engraving, see engrave.py. Sizes are in
+dp at three pixels per dp.
 
     /usr/bin/python3 tool/instrument/bake.py [--draft] [part …]
 """
 import os, subprocess, sys
 import numpy as np
+
+import engrave
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(HERE, '../../assets/instrument')
@@ -270,67 +273,7 @@ def lamp(glowing):
     return p
 
 
-def scooter(w=372, h=318, per_metre=258, yaw=.38, over=2):
-    """The scooter as a low relief with ink run into the engraved outlines."""
-    build('scooter')
-    W, H = int(w * S * over), int(h * S * over)
-    path = f'{TMP}/scooter.depth'
-    subprocess.run([f'{TMP}/scooter', path, str(W), str(H), str(per_metre * S * over), str(yaw)], check=True)
-    raw = np.fromfile(path, '<f4').reshape(H, W, 4).astype(np.float64)
-    os.remove(path)
-    lift = int(9 * S * over)                       # room for the ground shadow
-    raw = np.roll(raw, -lift, axis=0)
-    raw[-lift:] = 0
-    depth, part = raw[..., 0], raw[..., 1].astype(int)
-    solid = part > 0
-
-    # Each part keeps its own roundness, but not its place in depth.
-    y, x = np.mgrid[0:H, 0:W] / (S * over)
-    z = np.zeros((H, W))
-    for k in np.unique(part[solid]):
-        m = part == k
-        A = np.stack([x[m], y[m], np.ones(m.sum())], 1)
-        fit, *_ = np.linalg.lstsq(A, depth[m], rcond=None)
-        rest = (depth[m] - A @ fit) * per_metre
-        z[m] = np.clip(rest - np.percentile(rest, 50), -5, 5)
-    low = {44: 1.6, 47: 2.6, 48: 3.0, 49: 3.7, 50: 3.5, 41: 2.5, 42: 2.5, 45: 1.5, 46: 1.9, 51: 2.9, 52: 3.2,
-           53: 3.6, 54: 4.2, 55: 4.2, 56: 3.6, 57: 3.4, 58: 3.5, 59: 2.6, 43: 2.6}
-    wheel = {1: 2.0, 2: 2.3, 3: 1.5, 4: 2.0, 5: 2.6, 6: 3.2}
-    base = np.zeros((H, W))
-    for k in np.unique(part[solid]):
-        base[part == k] = low.get(k, wheel.get(k % 20 if k < 41 else k, 2.0))
-    z = np.where(solid, base + .42 * z, 0)
-
-    # Outlines: where parts meet, and where one part passes in front of itself.
-    line = np.zeros((H, W))
-    for dx, dy in ((1, 0), (0, 1), (1, 1), (1, -1)):
-        other, far = np.roll(part, (dy, dx), (0, 1)), np.roll(depth, (dy, dx), (0, 1))
-        step = (other != part) | (solid & (other == part) & (np.abs(far - depth) > .022))
-        line = np.maximum(line, step)
-    def thick(a, r):
-        return smooth(.10, .34, blur(a.astype(float), r * over))
-    outer = np.zeros((H, W))
-    for dx, dy in ((1, 0), (0, 1), (1, 1), (1, -1)):
-        outer = np.maximum(outer, np.roll(solid, (dy, dx), (0, 1)) != solid)
-    ink = np.maximum(thick(line, .8), thick(outer, 1.35))
-    small = lambda a: a.reshape(H // over, over, W // over, over).mean((1, 3))
-
-    p = Part(w, h)
-    p.z = small(blur(z, 1.1 * over)) - 1.1 * small(ink) + .012 * p.grain * small(solid * 1.0)
-    dark = lambda *ids: small(np.isin(part, ids).astype(float))
-    p.paint(small(solid * 1.0), np.array(STEEL) * .97, .36, 1.0)
-    p.paint(dark(1, 21), (.045, .045, .047), .55, .15)
-    p.paint(dark(45, 54), (.05, .05, .052), .6, .1)
-    p.paint(dark(3, 23), np.array(STEEL) * .62, .40, 1.0)
-    p.paint(dark(55, 58), (.03, .03, .035), .12, 0.0)
-    p.paint(dark(43), np.array(SIGNAL) * (.8, .5, 1), .25, 0.0)
-    p.paint(small(ink), INK, .45, 0.0)
-    p.cover(np.clip(small(np.maximum(solid, ink)), 0, 1))
-    return p
-
-
 PARTS = {
-    'scooter': scooter,
     'knob': lambda: handle(72, 72),
     'pill72': lambda: handle(476, 72),
     'pill84': lambda: handle(476, 84),
@@ -349,6 +292,12 @@ PARTS = {
     'battery': lambda: bezel(lambda p: p.pill(112, 112), 112, 112, wide=4.8),
     'counter': lambda: bezel(lambda p: p.pill(116, 40, 6), 116, 40, wide=3.4, high=3.0, deep=5.0, face=(.03, .03, .032)),
 }
+
+
+def bake_scooter(width=341, margin=4):
+    build('scooter')
+    art = engrave.fit(engrave.draw(f'{TMP}/scooter', TMP), width * S)
+    save('scooter', engrave.inlay(art, PLATE.mean(), blur, margin * S))
 
 
 def bake_lamp(samples, base):
@@ -383,7 +332,7 @@ def build(tool):
 
 
 def main():
-    names = [a for a in sys.argv[1:] if not a.startswith('--')] or [*PARTS, 'lamp', 'grain']
+    names = [a for a in sys.argv[1:] if not a.startswith('--')] or [*PARTS, 'scooter', 'lamp', 'grain']
     samples = 60 if '--draft' in sys.argv else 420
     os.makedirs(TMP, exist_ok=True), os.makedirs(OUT, exist_ok=True)
     build('trace')
@@ -391,6 +340,8 @@ def main():
     for name in names:
         if name == 'grain':
             bake_grain()
+        elif name == 'scooter':
+            bake_scooter()
         elif name == 'lamp':
             bake_lamp(samples, base)
         else:

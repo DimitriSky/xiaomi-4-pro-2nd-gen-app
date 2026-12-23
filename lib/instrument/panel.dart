@@ -24,10 +24,12 @@ class InstrumentPanel extends StatelessWidget {
       final height = (width * box.maxHeight / box.maxWidth).clamp(486.0, 640.0);
       final top = height - _dials - 8;
       // The scooter takes all the room above the dials.
-      final scooter = math.min(384.0, (top - 34) * 372 / 318);
-      final left = (width - scooter) / 2 + (384 - scooter) * .22;
+      const drawing = SteelScooter.size;
+      final scooter = math.min(drawing.height, top - 34) * drawing.aspectRatio;
+      final left = (width - scooter) / 2 + (drawing.width - scooter) * .22;
+      final above = top - scooter / drawing.aspectRatio - 5;
       // On a short panel the title ends before the handlebar.
-      final clear = top - scooter * 318 / 372 > 66;
+      final clear = above > 66;
       return FittedBox(
         child: SizedBox(
           width: width,
@@ -39,9 +41,9 @@ class InstrumentPanel extends StatelessWidget {
               children: [
                 Positioned(
                   left: left,
-                  top: top - scooter * 318 / 372 + 1,
+                  top: above,
                   width: scooter,
-                  height: scooter * 318 / 372,
+                  height: scooter / drawing.aspectRatio,
                   child: RepaintBoundary(
                     child: CustomPaint(
                       painter: SteelScooter(Machined.of(context)),
@@ -51,7 +53,7 @@ class InstrumentPanel extends StatelessWidget {
                 Positioned(
                   left: 22,
                   top: 16,
-                  width: clear ? 232 : left + scooter * .55 - 32,
+                  width: clear ? 232 : left + scooter * .573 - 37,
                   child: _Status(d),
                 ),
                 Positioned(
