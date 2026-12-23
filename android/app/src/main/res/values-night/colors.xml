@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="watch_text_primary">#FFF8FAFC</color>
+    <color name="watch_text_secondary">#FF94A3B8</color>
+    <color name="watch_chip_bg">#1FFFFFFF</color>
+    <color name="watch_bar_track">#28FFFFFF</color>
+    <color name="watch_green">#FF4ADE80</color>
+    <color name="watch_amber">#FFFBBF24</color>
+    <color name="watch_muted">#FF94A3B8</color>
+    <color name="watch_locked">#FFFB923C</color>
+    <color name="watch_unlocked">#FF38BDF8</color>
+</resources>

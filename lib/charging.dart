@@ -68,17 +68,70 @@ class ChargeAlert {
 class WatchNotice {
   final String title;
   final String text;
-  const WatchNotice({required this.title, required this.text});
+
+  /// Connection state: 'connected' | 'reconnecting' | 'searching' | 'outOfRange'.
+  final String status;
+
+  /// Motor lock state: true = locked, false = unlocked, null = unknown.
+  final bool? locked;
+  final bool charging;
+  final int? battery;
+  final String? rangeLabel;
+  final String? timeLeftLabel;
+  final String? detail;
+
+  const WatchNotice({
+    required this.title,
+    required this.text,
+    this.status = 'connected',
+    this.locked,
+    this.charging = false,
+    this.battery,
+    this.rangeLabel,
+    this.timeLeftLabel,
+    this.detail,
+  });
+
+  Map<String, Object?> toMap() => {
+    'title': title,
+    'text': text,
+    'status': status,
+    if (locked != null) 'locked': locked,
+    'charging': charging,
+    if (battery != null) 'battery': battery,
+    if (rangeLabel != null) 'range': rangeLabel,
+    if (timeLeftLabel != null) 'timeLeft': timeLeftLabel,
+    if (detail != null) 'detail': detail,
+  };
 
   @override
   bool operator ==(Object other) =>
-      other is WatchNotice && other.title == title && other.text == text;
+      other is WatchNotice &&
+      other.title == title &&
+      other.text == text &&
+      other.status == status &&
+      other.locked == locked &&
+      other.charging == charging &&
+      other.battery == battery &&
+      other.rangeLabel == rangeLabel &&
+      other.timeLeftLabel == timeLeftLabel &&
+      other.detail == detail;
 
   @override
-  int get hashCode => Object.hash(title, text);
+  int get hashCode => Object.hash(
+    title,
+    text,
+    status,
+    locked,
+    charging,
+    battery,
+    rangeLabel,
+    timeLeftLabel,
+    detail,
+  );
 
   @override
-  String toString() => 'WatchNotice($title | $text)';
+  String toString() => 'WatchNotice($status | $title | $text)';
 }
 
 class ChargeNotifications {
@@ -111,9 +164,7 @@ class ChargeNotifications {
         _asked = true;
         if (!await Permission.notification.request().isGranted) return false;
       }
-      final args = notice == null
-          ? null
-          : {'title': notice.title, 'text': notice.text};
+      final args = notice?.toMap();
       return await _channel.invokeMethod<bool>('start', args) ?? false;
     } on PlatformException {
       return false;
@@ -132,12 +183,20 @@ class ChargeNotifications {
   Future<void> updateWatch(WatchNotice notice) async {
     if (!Platform.isAndroid) return;
     try {
-      await _channel.invokeMethod<void>('update', {
-        'title': notice.title,
-        'text': notice.text,
-      });
+      await _channel.invokeMethod<void>('update', notice.toMap());
     } on PlatformException {
       /* Notification channel may be disabled by user */
+    } on MissingPluginException {
+      /* No-op in tests */
+    }
+  }
+
+  Future<void> setSurviveRecents(bool enabled) async {
+    if (!Platform.isAndroid) return;
+    try {
+      await _channel.invokeMethod<void>('setSurviveRecents', enabled);
+    } on PlatformException {
+      /* No-op */
     } on MissingPluginException {
       /* No-op in tests */
     }

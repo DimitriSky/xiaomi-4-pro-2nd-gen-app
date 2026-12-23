@@ -19,7 +19,14 @@ class WatchTestNotifications extends ChargeNotifications {
   int stops = 0;
   final notices = <WatchNotice>[];
   final alerts = <int>[];
+  final surviveRecentsCalls = <bool>[];
+  Duration startDelay = Duration.zero;
   void Function()? _handler;
+
+  @override
+  Future<void> setSurviveRecents(bool enabled) async {
+    surviveRecentsCalls.add(enabled);
+  }
 
   @override
   void attachDisconnectHandler(void Function()? handler) {
@@ -34,6 +41,9 @@ class WatchTestNotifications extends ChargeNotifications {
   @override
   Future<bool> startWatch(WatchNotice? notice) async {
     starts++;
+    if (startDelay > Duration.zero) {
+      await Future<void>.delayed(startDelay);
+    }
     running = true;
     if (notice != null) notices.add(notice);
     return true;
@@ -116,6 +126,9 @@ MemoryVault _vault({
   bool stayConnected = true,
   int minutes = 30,
   bool alerts = true,
+  bool autoConnect = false,
+  int autoConnectMinutes = 60,
+  bool surviveRecents = false,
 }) => MemoryVault()
   ..saved = Profile('local-test-1234', fixtureOwner)
   ..settings = Preferences(
@@ -123,6 +136,9 @@ MemoryVault _vault({
     alerts: alerts,
     stayConnectedWhenLocked: stayConnected,
     lockKeepAliveMinutes: minutes,
+    autoConnectInBackground: autoConnect,
+    autoConnectMinutes: autoConnectMinutes,
+    surviveRecents: surviveRecents,
   ).encode();
 
 Future<void> _start(WidgetTester tester, Dashboard d) async {
@@ -885,6 +901,347 @@ void main() {
       expect(radio.bgScans, greaterThanOrEqualTo(2));
       expect(n.notices.any((x) => x.title.contains('Out of range')), isTrue);
       expect(n.notices.any((x) => x.title.contains('Reconnecting')), isFalse);
+      await d.release();
+    },
+  );
+
+  test('Preferences auto-connect and surviveRecents defaults, persistence and clamping up to 3h', () {
+    const def = Preferences();
+    expect(def.autoConnectInBackground, isFalse);
+    expect(def.autoConnectMinutes, 60);
+    expect(def.surviveRecents, isFalse);
+
+    final encoded = const Preferences(
+      autoConnectInBackground: true,
+      autoConnectMinutes: 180,
+      surviveRecents: true,
+    ).encode();
+    final restored = Preferences.decode(encoded);
+    expect(restored.autoConnectInBackground, isTrue);
+    expect(restored.autoConnectMinutes, 180);
+    expect(restored.surviveRecents, isTrue);
+
+    expect(
+      Preferences.decode('{"autoConnectMinutes":999}').autoConnectMinutes,
+      180,
+    );
+    expect(
+      Preferences.decode('{"autoConnectMinutes":1}').autoConnectMinutes,
+      5,
+    );
+    expect(
+      Preferences.decode('{"autoConnectMinutes":"bad"}').autoConnectMinutes,
+      60,
+    );
+  });
+
+  testWidgets(
+    'Auto-connect starts FGS immediately when scooter is off, connects in background when powered on, and stops when timer expires',
+    (tester) async {
+      final p1 = Peripheral()
+        ..locked = false
+        ..charging = false
+        ..battery = 81;
+      final radio = ScriptedRadio(peripherals: [p1])
+        ..failNextFgScans = 1
+        ..failNextBgScans = 1;
+      final n = WatchTestNotifications();
+      var currentTime = DateTime(2026, 12, 24, 9, 0);
+      final d = Dashboard(
+        radio: radio,
+        notifications: n,
+        vault: _vault(
+          stayConnected: false,
+          alerts: false,
+          autoConnect: true,
+          autoConnectMinutes: 60,
+        ),
+        clock: () => currentTime,
+        reconnectDelays: const [
+          Duration(milliseconds: 100),
+          Duration(milliseconds: 100),
+        ],
+        backgroundPollInterval: const Duration(seconds: 30),
+      )..select = (_) async => null;
+
+      await _start(tester, d);
+      expect(d.monitoring, isTrue);
+      expect(n.running, isTrue);
+      expect(d.watchPhase, WatchPhase.searching);
+      expect(n.notices.first.status, 'searching');
+      expect(n.notices.first.title, 'Looking for scooter…');
+
+      // Minimize app before scooter is powered on.
+      d.background();
+      await _drain(tester, ticks: 12);
+
+      // Scooter powers on -> connects automatically read-only in background.
+      expect(radio.bgScans, greaterThanOrEqualTo(2));
+      expect(radio.connects, 1);
+      expect(d.monitoring, isTrue);
+      expect(d.watchPhase, WatchPhase.connected);
+      expect(d.data?.locked, isFalse);
+      expect(d.data?.battery, 81);
+      expect(p1.writes, 0);
+      expect(n.notices.last.status, 'connected');
+      expect(n.notices.last.locked, isFalse);
+      expect(n.notices.last.charging, isFalse);
+      expect(n.notices.last.battery, 81);
+
+      // Advance past 1h auto-connect limit -> disconnects cleanly.
+      currentTime = currentTime.add(const Duration(minutes: 61));
+      await tester.pump(const Duration(minutes: 60, seconds: 1));
+      await _drain(tester, ticks: 4);
+
+      expect(d.monitoring, isFalse);
+      expect(n.running, isFalse);
+      expect(p1.closed, isTrue);
+    },
+  );
+
+  testWidgets(
+    'unlocking a locked scooter hands off to Auto-connect in background with a fresh timer',
+    (tester) async {
+      final p1 = Peripheral()
+        ..locked = true
+        ..charging = false
+        ..battery = 78;
+      final radio = ScriptedRadio(peripherals: [p1]);
+      final n = WatchTestNotifications();
+      var currentTime = DateTime(2026, 12, 24, 10, 0);
+      final d = Dashboard(
+        radio: radio,
+        notifications: n,
+        vault: _vault(
+          stayConnected: true,
+          minutes: 30,
+          alerts: false,
+          autoConnect: true,
+          autoConnectMinutes: 60,
+        ),
+        clock: () => currentTime,
+        reconnectDelays: const [Duration(seconds: 10)],
+        backgroundPollInterval: const Duration(seconds: 30),
+      )..select = (_) async => null;
+
+      await _start(tester, d);
+      expect(d.data?.locked, isTrue);
+      expect(d.lockWatchActive, isTrue);
+
+      // Advance 20 minutes, then unlock motor.
+      currentTime = currentTime.add(const Duration(minutes: 20));
+      await d.run(desired: false);
+      expect(d.data?.locked, isFalse);
+      expect(d.lockWatchActive, isFalse);
+      expect(d.autoConnectActive, isTrue);
+      expect(d.autoConnectUntil, currentTime.add(const Duration(minutes: 60)));
+      expect(n.notices.last.locked, isFalse);
+      expect(n.notices.last.status, 'connected');
+
+      // Minimize while riding -> stays connected.
+      d.background();
+      await tester.pump(const Duration(seconds: 6));
+      expect(d.monitoring, isTrue);
+      expect(p1.closed, isFalse);
+
+      await d.release();
+    },
+  );
+
+  testWidgets(
+    'charging handoff clears auto-connect timer and stops immediately when reaching 90%',
+    (tester) async {
+      final p1 = Peripheral()
+        ..locked = false
+        ..charging = false
+        ..battery = 85;
+      final radio = ScriptedRadio(peripherals: [p1]);
+      final n = WatchTestNotifications();
+      final d = Dashboard(
+        radio: radio,
+        notifications: n,
+        vault: _vault(
+          stayConnected: false,
+          alerts: true,
+          autoConnect: true,
+          autoConnectMinutes: 60,
+        ),
+        reconnectDelays: const [Duration(milliseconds: 80)],
+        backgroundPollInterval: const Duration(milliseconds: 200),
+      )..select = (_) async => null;
+
+      await _start(tester, d);
+      expect(d.autoConnectActive, isTrue);
+      expect(d.autoConnectUntil, isNotNull);
+
+      // Plug in charger while in background -> charging takes over & clears 1h window.
+      d.background();
+      p1.charging = true;
+      await _drain(tester, ticks: 8);
+      expect(d.monitoring, isTrue);
+      expect(d.autoConnectUntil, isNull);
+      expect(n.notices.last.charging, isTrue);
+      expect(n.notices.last.battery, 85);
+
+      // Reach 90% -> alert fires, stops immediately without waiting 1h!
+      p1.battery = 90;
+      await _drain(tester, ticks: 8);
+      expect(n.alerts, [90]);
+      expect(d.monitoring, isFalse);
+      expect(n.running, isFalse);
+      expect(p1.closed, isTrue);
+      expect(radio.bgScans, 0);
+    },
+  );
+
+  testWidgets(
+    'after manual Disconnect in Settings, resuming app next day automatically reconnects without tapping Reconnect',
+    (tester) async {
+      final p1 = Peripheral()
+        ..locked = false
+        ..charging = false
+        ..battery = 84;
+      final p2 = Peripheral()
+        ..locked = false
+        ..charging = false
+        ..battery = 83;
+      final radio = ScriptedRadio(peripherals: [p1, p2]);
+      final n = WatchTestNotifications();
+      final d = Dashboard(
+        radio: radio,
+        notifications: n,
+        vault: _vault(
+          stayConnected: false,
+          alerts: false,
+          autoConnect: true,
+          autoConnectMinutes: 60,
+        ),
+        reconnectDelays: const [Duration(milliseconds: 80)],
+        backgroundPollInterval: const Duration(milliseconds: 200),
+      )..select = (_) async => null;
+
+      await _start(tester, d);
+      expect(d.monitoring, isTrue);
+      expect(d.canDisconnect, isTrue);
+
+      await d.disconnect();
+      expect(d.monitoring, isFalse);
+      expect(d.canDisconnect, isFalse);
+      expect(p1.closed, isTrue);
+
+      // Next day: user leaves and reopens app (resume + checkOnResume).
+      d.background();
+      d.resume();
+      final check = d.checkOnResume();
+      await _drain(tester, ticks: 10);
+      await check;
+
+      expect(radio.connects, 2);
+      expect(d.monitoring, isTrue);
+      expect(d.data?.battery, 83);
+      await d.release();
+    },
+  );
+
+  testWidgets(
+    'Settings shows Auto-connect in background (1h default, 3h max), surviveRecents toggle, and Disconnect button',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(390, 820);
+      addTearDown(tester.view.reset);
+      final vault = MemoryVault()..settings = '{}';
+      final n = WatchTestNotifications();
+      final d = Dashboard(vault: vault, notifications: n);
+      await prepareTheme(tester, d);
+      await tester.pumpWidget(ScooterApp(d));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Settings'));
+      await tester.pumpAndSettle();
+
+      final autoToggle = find.text('Auto-connect in background');
+      await tester.scrollUntilVisible(
+        autoToggle,
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.ensureVisible(autoToggle);
+      await tester.pumpAndSettle();
+      expect(find.text('Auto-connect limit'), findsNothing);
+
+      await tester.tap(autoToggle);
+      await tester.pumpAndSettle();
+      expect(d.preferences.autoConnectInBackground, isTrue);
+      expect(d.preferences.autoConnectMinutes, 60);
+      expect(find.text('Auto-connect limit'), findsOneWidget);
+
+      await tester.ensureVisible(find.text('3h'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('3h'));
+      await tester.pumpAndSettle();
+      expect(d.preferences.autoConnectMinutes, 180);
+
+      // Disconnect button is inside Background connection (disabled when not connected).
+      await tester.scrollUntilVisible(
+        find.text('Not connected'),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      expect(find.text('Not connected'), findsOneWidget);
+
+      final saved = await vault.preferences();
+      expect(saved.autoConnectInBackground, isTrue);
+      expect(saved.autoConnectMinutes, 180);
+    },
+  );
+
+  testWidgets(
+    'resume + checkOnResume after manual Disconnect does not race startWatch/stop (QA P1 regression)',
+    (tester) async {
+      final p1 = Peripheral()
+        ..locked = true
+        ..charging = false
+        ..battery = 81;
+      final p2 = Peripheral()
+        ..locked = true
+        ..charging = false
+        ..battery = 81;
+      final radio = ScriptedRadio(peripherals: [p1, p2]);
+      final n = WatchTestNotifications()
+        ..startDelay = const Duration(milliseconds: 25);
+      final d = Dashboard(
+        radio: radio,
+        notifications: n,
+        vault: _vault(
+          stayConnected: false,
+          alerts: false,
+          autoConnect: true,
+          autoConnectMinutes: 60,
+        ),
+        reconnectDelays: const [Duration(milliseconds: 80)],
+        backgroundPollInterval: const Duration(milliseconds: 200),
+      )..select = (_) async => null;
+
+      await _start(tester, d);
+      expect(d.monitoring, isTrue);
+      expect(n.running, isTrue);
+
+      await d.disconnect();
+      expect(d.monitoring, isFalse);
+      expect(n.running, isFalse);
+      final stopsBefore = n.stops;
+
+      // Exact real-life sequence: background -> resume() immediately followed by checkOnResume().
+      d.background();
+      await tester.pump(const Duration(seconds: 2));
+      d.resume();
+      final check = d.checkOnResume();
+      await _drain(tester, ticks: 12);
+      await check;
+
+      expect(radio.connects, 2);
+      expect(d.monitoring, isTrue);
+      expect(n.running, isTrue);
+      expect(n.stops, stopsBefore);
       await d.release();
     },
   );

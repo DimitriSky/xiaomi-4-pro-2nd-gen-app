@@ -23,7 +23,7 @@ import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodChannel
 
 // Shortcuts can open the dashboard only. No external intent can actuate the motor.
-private fun Context.dashboard() = Intent(this, MainActivity::class.java).apply {
+internal fun Context.dashboard() = Intent(this, MainActivity::class.java).apply {
     flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
 }
 
@@ -32,148 +32,46 @@ internal fun Context.shortcut() = PendingIntent.getActivity(
 )
 
 class MainActivity : FlutterActivity() {
-    private val backgroundScan by lazy { BackgroundScan(applicationContext) }
-    private var oauthChannel: MethodChannel? = null
-    private var chargeChannel: MethodChannel? = null
+    private var feedbackChannel: MethodChannel? = null
     private var tactileFeedback: TactileFeedback? = null
 
-    private fun stopWatchService(service: Intent = Intent(this, ChargeMonitorService::class.java)) {
-        if (ChargeMonitorService.isStarting && !ChargeMonitorService.isRunning) {
-            // Defer stop until onStartCommand calls startForeground(),
-            // avoiding ForegroundServiceDidNotStartInTimeException.
-            ChargeMonitorService.stopRequested = true
-        } else {
-            ChargeMonitorService.isStarting = false
-            ChargeMonitorService.isRunning = false
-            ChargeMonitorService.stopRequested = false
-            stopService(service)
-            cancelWatchNotification()
+    override fun provideFlutterEngine(context: Context): FlutterEngine {
+        return (application as ScooterKeyApp).ensureEngine()
+    }
+
+    override fun shouldDestroyEngineWithHost(): Boolean = false
+
+    override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
+        // Engine-scoped channels are registered once in ScooterKeyApp so BLE
+        // scanning and notifications keep working if MainActivity is swiped
+        // from Recents while surviveRecents is enabled. TactileFeedback is
+        // Activity-scoped and rebinds whenever MainActivity attaches.
+        val feedback = TactileFeedback(this)
+        tactileFeedback = feedback
+        feedbackChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "scooter/feedback").also {
+            it.setMethodCallHandler(feedback)
         }
+        deliverOAuthIntent(intent)
     }
 
     override fun onDestroy() {
-        backgroundScan.stop()
-        ChargeMonitorService.onDisconnectRequested = null
-        stopWatchService()
+        feedbackChannel?.setMethodCallHandler(null)
+        feedbackChannel = null
         tactileFeedback?.dispose()
         tactileFeedback = null
+        val app = application as? ScooterKeyApp
+        val keepAlive = ChargeMonitorService.surviveRecents &&
+            (ChargeMonitorService.isRunning || ChargeMonitorService.isStarting) &&
+            !ChargeMonitorService.stopRequested
+        if (!keepAlive && isFinishing) {
+            app?.backgroundScan?.stop()
+            app?.stopWatchService()
+            ChargeMonitorService.onDisconnectRequested?.invoke()
+        }
         try {
             stopService(Intent(this, SignInKeepAliveService::class.java))
         } catch (_: Throwable) {}
         super.onDestroy()
-    }
-
-    override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
-        super.configureFlutterEngine(flutterEngine)
-        EventChannel(flutterEngine.dartExecutor.binaryMessenger, "scooter/backgroundScan")
-            .setStreamHandler(backgroundScan)
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "scooter/widget")
-            .setMethodCallHandler { call, result ->
-                if (call.method == "update") {
-                    val last = call.arguments as? Boolean
-                    val label = when (last) {
-                        true -> "Last seen locked"
-                        false -> "Last seen unlocked"
-                        null -> "Controls"
-                    }
-                    getSharedPreferences("widget", MODE_PRIVATE).edit().putString("last", label).apply()
-                    val manager = AppWidgetManager.getInstance(this)
-                    KeyWidget().onUpdate(this, manager, manager.getAppWidgetIds(ComponentName(this, KeyWidget::class.java)))
-                    result.success(null)
-                } else result.notImplemented()
-            }
-        oauthChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "scooter/oauth").also { ch ->
-            ch.setMethodCallHandler { call, result ->
-                when (call.method) {
-                    "startKeepAlive" -> {
-                        try {
-                            val svc = Intent(this, SignInKeepAliveService::class.java)
-                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                                startForegroundService(svc)
-                            } else {
-                                startService(svc)
-                            }
-                        } catch (_: Throwable) {}
-                        result.success(null)
-                    }
-                    "stopKeepAlive" -> {
-                        try {
-                            stopService(Intent(this, SignInKeepAliveService::class.java))
-                        } catch (_: Throwable) {}
-                        result.success(null)
-                    }
-                    "bringToFront" -> {
-                        try {
-                            startActivity(dashboard())
-                        } catch (_: Throwable) {}
-                        result.success(null)
-                    }
-                    else -> result.notImplemented()
-                }
-            }
-        }
-        val charge = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "scooter/charge")
-        chargeChannel = charge
-        ChargeMonitorService.onDisconnectRequested = {
-            runOnUiThread {
-                try {
-                    chargeChannel?.invokeMethod("onDisconnect", null)
-                } catch (_: Throwable) {}
-            }
-        }
-        charge.setMethodCallHandler { call, result ->
-            val service = Intent(this, ChargeMonitorService::class.java)
-            try {
-                when (call.method) {
-                    "start" -> {
-                        @Suppress("UNCHECKED_CAST")
-                        val args = call.arguments as? Map<String, Any?>
-                        val title = args?.get("title") as? String
-                        val text = args?.get("text") as? String
-                        if (title != null) service.putExtra(ChargeMonitorService.EXTRA_TITLE, title)
-                        if (text != null) service.putExtra(ChargeMonitorService.EXTRA_TEXT, text)
-                        ChargeMonitorService.stopRequested = false
-                        ChargeMonitorService.isStarting = true
-                        try {
-                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                                startForegroundService(service)
-                            } else {
-                                startService(service)
-                            }
-                            result.success(true)
-                        } catch (e: RuntimeException) {
-                            ChargeMonitorService.isStarting = false
-                            ChargeMonitorService.stopRequested = false
-                            throw e
-                        }
-                    }
-                    "update" -> {
-                        @Suppress("UNCHECKED_CAST")
-                        val args = call.arguments as? Map<String, Any?>
-                        val title = args?.get("title") as? String ?: ChargeMonitorService.DEFAULT_TITLE
-                        val text = args?.get("text") as? String ?: ChargeMonitorService.DEFAULT_TEXT
-                        updateWatchNotification(title, text)
-                        result.success(null)
-                    }
-                    "stop" -> {
-                        stopWatchService(service)
-                        result.success(null)
-                    }
-                    "alert" -> {
-                        showChargeAlert(call.arguments as Int)
-                        result.success(null)
-                    }
-                    else -> result.notImplemented()
-                }
-            } catch (_: RuntimeException) {
-                result.error("charge", "Scooter status notification unavailable", null)
-            }
-        }
-        deliverOAuthIntent(intent)
-        val feedback = TactileFeedback(this)
-        tactileFeedback = feedback
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "scooter/feedback")
-            .setMethodCallHandler(feedback)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -185,7 +83,7 @@ class MainActivity : FlutterActivity() {
     private fun deliverOAuthIntent(incoming: Intent?) {
         val data = incoming?.data ?: return
         if (data.scheme == "scooterkey" && data.host == "oauth") {
-            oauthChannel?.invokeMethod("onCallback", data.toString())
+            (application as? ScooterKeyApp)?.oauthChannel?.invokeMethod("onCallback", data.toString())
             incoming.data = null
         }
     }

@@ -612,6 +612,11 @@ void main() {
     await tap(find.text('Soft magnet'), 'magnet_lock');
     await tap(find.text('Play lock'), 'magnet_lock');
     await tap(find.text('90% charge alert'), 'stage');
+    await tester.scrollUntilVisible(
+      find.text('Motor sounds'),
+      -200,
+      scrollable: find.byType(Scrollable).first,
+    );
     await tester.ensureVisible(find.text('Motor sounds'));
     await tester.pumpAndSettle();
     await shoot(tester, 'v2-night-sounds');

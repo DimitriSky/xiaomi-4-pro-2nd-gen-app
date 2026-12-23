@@ -36,6 +36,8 @@ class _DashboardSettingsState extends State<DashboardSettings> {
   late bool glass = initial.glass,
       alerts = initial.alerts,
       stayConnectedWhenLocked = initial.stayConnectedWhenLocked,
+      autoConnectInBackground = initial.autoConnectInBackground,
+      surviveRecents = initial.surviveRecents,
       lockLight = initial.lockLight,
       unlockLight = initial.unlockLight,
       showBattery = initial.showBattery,
@@ -44,6 +46,7 @@ class _DashboardSettingsState extends State<DashboardSettings> {
       frontWheelLogo = initial.frontWheelLogo,
       logoMotion = initial.logoMotion;
   late int lockKeepAliveMinutes = initial.lockKeepAliveMinutes;
+  late int autoConnectMinutes = initial.autoConnectMinutes;
   int revision = 0;
 
   /// Applies and saves an edit. [sound] replaces the click when the control
@@ -67,6 +70,9 @@ class _DashboardSettingsState extends State<DashboardSettings> {
           alerts: alerts,
           stayConnectedWhenLocked: stayConnectedWhenLocked,
           lockKeepAliveMinutes: lockKeepAliveMinutes,
+          autoConnectInBackground: autoConnectInBackground,
+          autoConnectMinutes: autoConnectMinutes,
+          surviveRecents: surviveRecents,
           showBattery: showBattery,
           lockLight: lockLight,
           unlockLight: unlockLight,
@@ -91,6 +97,71 @@ class _DashboardSettingsState extends State<DashboardSettings> {
       }
     }
   }
+
+  Widget _durationPicker(
+    BuildContext context, {
+    required String label,
+    required int selectedMinutes,
+    required ValueChanged<int> onSelect,
+    required String caption,
+  }) => Padding(
+    padding: const EdgeInsets.only(top: 12, bottom: 8),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Text(label, style: Theme.of(context).textTheme.bodyLarge),
+            ),
+            Text(
+              Preferences.formatKeepAlive(selectedMinutes),
+              style: TextStyle(
+                color: context.finish.accent,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 10),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            for (final mins in Preferences.keepAliveChoices)
+              ChoiceChip(
+                label: Text(Preferences.formatKeepAlive(mins)),
+                selected: selectedMinutes == mins,
+                backgroundColor: Colors.transparent,
+                selectedColor: context.finish.accent.withValues(alpha: 0.2),
+                checkmarkColor: context.finish.accent,
+                side: BorderSide(
+                  color: selectedMinutes == mins
+                      ? context.finish.accent
+                      : context.finish.rule,
+                ),
+                labelStyle: TextStyle(
+                  color: selectedMinutes == mins
+                      ? context.finish.accent
+                      : context.finish.text,
+                  fontWeight: selectedMinutes == mins
+                      ? FontWeight.w700
+                      : FontWeight.w500,
+                ),
+                onSelected: (_) {
+                  if (selectedMinutes != mins) onSelect(mins);
+                },
+              ),
+          ],
+        ),
+        const SizedBox(height: 6),
+        Text(
+          caption,
+          style: TextStyle(color: context.finish.secondary, fontSize: 12),
+        ),
+      ],
+    ),
+  );
 
   Widget group(List<Widget> children) {
     final content = Column(
@@ -363,7 +434,9 @@ class _DashboardSettingsState extends State<DashboardSettings> {
                           : 'Keep ScooterKey open and stay in Bluetooth range while charging.',
                     ),
                     if (Platform.isAndroid &&
-                        (alerts || stayConnectedWhenLocked))
+                        (alerts ||
+                            stayConnectedWhenLocked ||
+                            autoConnectInBackground))
                       TextButton(
                         onPressed: Tactile.button(openAppSettings),
                         child: const Text('Notification permissions'),
@@ -371,6 +444,26 @@ class _DashboardSettingsState extends State<DashboardSettings> {
                   ]),
                   section('Background connection'),
                   group([
+                    toggle(
+                      'Auto-connect in background',
+                      autoConnectInBackground,
+                      (v) => autoConnectInBackground = v,
+                      hint: Platform.isAndroid
+                          ? 'Searches when you open ScooterKey or unlock the motor, and keeps Bluetooth ready in the background until the limit expires.'
+                          : 'Keeps the Bluetooth session warm after opening or unlocking (Android background service required for screen-off auto-connect).',
+                    ),
+                    if (autoConnectInBackground) ...[
+                      Divider(height: 1, color: context.finish.rule),
+                      _durationPicker(
+                        context,
+                        label: 'Auto-connect limit',
+                        selectedMinutes: autoConnectMinutes,
+                        onSelect: (mins) =>
+                            change(() => autoConnectMinutes = mins),
+                        caption: 'Counts from opening ScooterKey or unlocking. Stops automatically once charging finishes.',
+                      ),
+                    ],
+                    Divider(height: 1, color: context.finish.rule),
                     toggle(
                       'Stay connected when locked',
                       stayConnectedWhenLocked,
@@ -381,82 +474,51 @@ class _DashboardSettingsState extends State<DashboardSettings> {
                     ),
                     if (stayConnectedWhenLocked) ...[
                       Divider(height: 1, color: context.finish.rule),
-                      Padding(
-                        padding: const EdgeInsets.only(top: 12, bottom: 8),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            Row(
-                              children: [
-                                Expanded(
-                                  child: Text(
-                                    'Time limit',
-                                    style: Theme.of(context)
-                                        .textTheme
-                                        .bodyLarge,
-                                  ),
-                                ),
-                                Text(
-                                  Preferences.formatKeepAlive(
-                                    lockKeepAliveMinutes,
-                                  ),
-                                  style: TextStyle(
-                                    color: context.finish.accent,
-                                    fontWeight: FontWeight.w700,
-                                  ),
-                                ),
-                              ],
-                            ),
-                            const SizedBox(height: 10),
-                            Wrap(
-                              spacing: 8,
-                              runSpacing: 8,
-                              children: [
-                                for (final mins in Preferences.keepAliveChoices)
-                                  ChoiceChip(
-                                    label: Text(
-                                      Preferences.formatKeepAlive(mins),
-                                    ),
-                                    selected: lockKeepAliveMinutes == mins,
-                                    backgroundColor: Colors.transparent,
-                                    selectedColor: context.finish.accent
-                                        .withValues(alpha: 0.2),
-                                    checkmarkColor: context.finish.accent,
-                                    side: BorderSide(
-                                      color: lockKeepAliveMinutes == mins
-                                          ? context.finish.accent
-                                          : context.finish.rule,
-                                    ),
-                                    labelStyle: TextStyle(
-                                      color: lockKeepAliveMinutes == mins
-                                          ? context.finish.accent
-                                          : context.finish.text,
-                                      fontWeight: lockKeepAliveMinutes == mins
-                                          ? FontWeight.w700
-                                          : FontWeight.w500,
-                                    ),
-                                    onSelected: (_) {
-                                      if (lockKeepAliveMinutes != mins) {
-                                        change(
-                                          () => lockKeepAliveMinutes = mins,
-                                        );
-                                      }
-                                    },
-                                  ),
-                              ],
-                            ),
-                            const SizedBox(height: 6),
-                            Text(
-                              'Stops automatically after the limit (max 3h) or when you tap Disconnect in the notification.',
-                              style: TextStyle(
-                                color: context.finish.secondary,
-                                fontSize: 12,
-                              ),
-                            ),
-                          ],
-                        ),
+                      _durationPicker(
+                        context,
+                        label: 'Time limit',
+                        selectedMinutes: lockKeepAliveMinutes,
+                        onSelect: (mins) =>
+                            change(() => lockKeepAliveMinutes = mins),
+                        caption: 'Stops automatically after the limit (max 3h) or when you tap Disconnect below.',
                       ),
                     ],
+                    if (Platform.isAndroid) ...[
+                      Divider(height: 1, color: context.finish.rule),
+                      toggle(
+                        'Keep running after swiping from Recents',
+                        surviveRecents,
+                        (v) => surviveRecents = v,
+                        hint: 'Keeps the background connection and status notification alive if you swipe ScooterKey away from Recents.',
+                      ),
+                    ],
+                    if (!d.demo)
+                      ListenableBuilder(
+                        listenable: d,
+                        builder: (context, _) {
+                          final active = d.canDisconnect;
+                          return Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              Divider(height: 1, color: context.finish.rule),
+                              TextButton.icon(
+                                onPressed: active
+                                    ? Tactile.button(() {
+                                        d.disconnect();
+                                      })
+                                    : null,
+                                icon: const Icon(
+                                  Icons.bluetooth_disabled_rounded,
+                                  size: 18,
+                                ),
+                                label: Text(
+                                  active ? 'Disconnect' : 'Not connected',
+                                ),
+                              ),
+                            ],
+                          );
+                        },
+                      ),
                   ]),
                   if (!d.demo) ...[
                     const SizedBox(height: 16),
