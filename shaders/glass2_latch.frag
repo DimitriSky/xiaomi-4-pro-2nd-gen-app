@@ -94,17 +94,15 @@ void main() {
     // A reading lens scales evenly, so wide letters keep their shape.
     vec2 src = mix(lens.xy + axis + (q - axis) * mix(.80, -.55, shoulder),
                    lens.xy + q * .94 - (q - axis) * shoulder * vec2(1.15, .30), reading);
-    // Letters slide in at the rim unbroken and grow towards the middle.
-    vec2 at = mix(lens.xy + axis + (q - axis) * mix(.78, 1., shoulder), src, reading);
-    vec2 split = n * min(shoulder, .5) * mix(1.2, 2.4, reading);
+    vec2 split = n * min(shoulder, .5) * 2.4;
     vec3 under = held(src);
     // Strong light keeps its colour, and the padlock keeps a calm backdrop.
     float peak = max(under.r, max(under.g, under.b));
     under /= 1. + 1.2 * max(peak - .30, 0.);
     under *= 1. - .42 * (1. - reading) * (1. - day) * smoothstep(.30, .75, peak) * exp(-dot(q, q) / (b.y * b.y * .45));
-    // The middle belongs to the padlock, so letters fade before reaching it.
-    float ends = smoothstep(.50, .78, rr) * smoothstep(.55, .9, abs(n.x)) * smoothstep(1., .95, rr);
-    vec3 letters = vec3(mark(at + split), mark(at), mark(at - split)) * mix(ends, 1.15 * smoothstep(.97, .86, rr), reading);
+    // Letters shatter and fold back around the shoulder. This is the signature
+    // of the latch, not an artefact. The middle belongs to the padlock.
+    vec3 letters = vec3(mark(src + split), mark(src), mark(src - split)) * mix(smoothstep(.52, .80, rr), 1.15, reading) * smoothstep(.97, .86, rr);
     float rim = exp(dl / 1.3), fres = pow(rr, 3.5);
     // The studio softbox, wrapped around the shoulder.
     float win = smoothstep(.60, .74, rr) * smoothstep(.94, .84, rr) * smoothstep(.35, .95, dot(n, vec2(-.42, -.907)));
