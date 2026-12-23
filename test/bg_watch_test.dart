@@ -1245,4 +1245,40 @@ void main() {
       await d.release();
     },
   );
+
+  testWidgets(
+    'run() marks busy synchronously before awaiting _syncWatch to prevent concurrent re-entrancy',
+    (tester) async {
+      final p1 = Peripheral()
+        ..locked = false
+        ..charging = false
+        ..battery = 82;
+      final radio = ScriptedRadio(peripherals: [p1]);
+      final n = WatchTestNotifications()
+        ..startDelay = const Duration(milliseconds: 50);
+      final d = Dashboard(
+        radio: radio,
+        notifications: n,
+        vault: _vault(
+          stayConnected: false,
+          alerts: false,
+          autoConnect: true,
+          autoConnectMinutes: 60,
+        ),
+      )..select = (_) async => null;
+
+      final first = d.start();
+      await tester.pump(const Duration(milliseconds: 10));
+      expect(d.busy, isTrue);
+      // Concurrent run() during startWatch await must be rejected cleanly.
+      final second = d.run();
+      await tester.pump(const Duration(seconds: 5));
+      await Future.wait([first, second]);
+
+      expect(radio.fgScans, 1);
+      expect(radio.connects, 1);
+      expect(d.monitoring, isTrue);
+      await d.release();
+    },
+  );
 }

@@ -63,15 +63,18 @@ class MainActivity : FlutterActivity() {
         val keepAlive = ChargeMonitorService.surviveRecents &&
             (ChargeMonitorService.isRunning || ChargeMonitorService.isStarting) &&
             !ChargeMonitorService.stopRequested
-        if (!keepAlive && isFinishing) {
+        val shouldDestroyEngine = !keepAlive && isFinishing
+        if (shouldDestroyEngine) {
             app?.backgroundScan?.stop()
             app?.stopWatchService()
-            ChargeMonitorService.onDisconnectRequested?.invoke()
         }
         try {
             stopService(Intent(this, SignInKeepAliveService::class.java))
         } catch (_: Throwable) {}
         super.onDestroy()
+        if (shouldDestroyEngine) {
+            app?.destroyEngine()
+        }
     }
 
     override fun onNewIntent(intent: Intent) {

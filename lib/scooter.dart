@@ -1443,10 +1443,12 @@ class Dashboard extends ChangeNotifier {
       if (readOnly &&
           preferences.autoConnectInBackground &&
           stats.charging != true) {
+        _stage('Checking connection…');
         _armAutoConnectTimer(
           reset: autoConnectUntil == null || _autoConnectExpired,
         );
         await _syncWatch(canStart: true);
+        if (!await canContinue()) return;
       }
       if (_reconnecting != null) {
         _stage('Checking connection…');

@@ -45,7 +45,6 @@ class ScooterKeyApp : Application() {
             getSharedPreferences(WATCH_PREFS, MODE_PRIVATE)
                 .getBoolean(KEY_SURVIVE_RECENTS, false)
         backgroundScan = BackgroundScan(applicationContext)
-        ensureEngine()
     }
 
     fun ensureEngine(): FlutterEngine {
@@ -61,6 +60,15 @@ class ScooterKeyApp : Application() {
         return engine
     }
 
+    fun destroyEngine() {
+        val cache = FlutterEngineCache.getInstance()
+        val engine = cache.get(ENGINE_ID)
+        cache.remove(ENGINE_ID)
+        oauthChannel = null
+        chargeChannel = null
+        engine?.destroy()
+    }
+
     fun stopWatchService(service: Intent = Intent(this, ChargeMonitorService::class.java)) {
         if (ChargeMonitorService.isStarting && !ChargeMonitorService.isRunning) {
             // Defer stop until onStartCommand calls startForeground(),
@@ -70,6 +78,7 @@ class ScooterKeyApp : Application() {
             ChargeMonitorService.isStarting = false
             ChargeMonitorService.isRunning = false
             ChargeMonitorService.stopRequested = false
+            ChargeMonitorService.latestPayload = null
             stopService(service)
             cancelWatchNotification()
         }
@@ -159,6 +168,7 @@ class ScooterKeyApp : Application() {
                         @Suppress("UNCHECKED_CAST")
                         val payload = WatchNotificationPayload.fromMap(call.arguments as? Map<String, Any?>)
                         payload.writeToIntent(service)
+                        ChargeMonitorService.latestPayload = payload
                         ChargeMonitorService.stopRequested = false
                         ChargeMonitorService.isStarting = true
                         try {
@@ -171,12 +181,18 @@ class ScooterKeyApp : Application() {
                         } catch (e: RuntimeException) {
                             ChargeMonitorService.isStarting = false
                             ChargeMonitorService.stopRequested = false
+                            ChargeMonitorService.latestPayload = null
                             throw e
                         }
                     }
                     "update" -> {
                         @Suppress("UNCHECKED_CAST")
                         val payload = WatchNotificationPayload.fromMap(call.arguments as? Map<String, Any?>)
+                        if (!ChargeMonitorService.stopRequested &&
+                            (ChargeMonitorService.isRunning || ChargeMonitorService.isStarting)
+                        ) {
+                            ChargeMonitorService.latestPayload = payload
+                        }
                         updateWatchNotification(payload)
                         result.success(null)
                     }

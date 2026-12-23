@@ -309,12 +309,13 @@ class ChargeMonitorService : Service() {
         @Volatile var isStarting = false
         @Volatile var isRunning = false
         @Volatile var stopRequested = false
+        @Volatile internal var latestPayload: WatchNotificationPayload? = null
     }
 
     override fun onBind(intent: Intent?) = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        val payload = WatchNotificationPayload.fromIntent(intent)
+        val payload = latestPayload ?: WatchNotificationPayload.fromIntent(intent)
         val notification = buildWatchNotification(payload)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             startForeground(
@@ -330,6 +331,7 @@ class ChargeMonitorService : Service() {
         if (stopRequested) {
             isRunning = false
             stopRequested = false
+            latestPayload = null
             cancelWatchNotification()
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
@@ -341,6 +343,7 @@ class ChargeMonitorService : Service() {
         isStarting = false
         isRunning = false
         stopRequested = false
+        latestPayload = null
         onDisconnectRequested?.invoke()
         cancelWatchNotification()
         stopForeground(STOP_FOREGROUND_REMOVE)
@@ -355,6 +358,7 @@ class ChargeMonitorService : Service() {
         isStarting = false
         isRunning = false
         stopRequested = false
+        latestPayload = null
         onDisconnectRequested?.invoke()
         cancelWatchNotification()
         stopForeground(STOP_FOREGROUND_REMOVE)
@@ -366,6 +370,7 @@ class ChargeMonitorService : Service() {
         isStarting = false
         isRunning = false
         stopRequested = false
+        latestPayload = null
         cancelWatchNotification()
         super.onDestroy()
     }
