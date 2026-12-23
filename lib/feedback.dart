@@ -32,7 +32,19 @@ enum MagneticSound {
   chimeLock('chime_lock'),
   chimeUnlock('chime_unlock'),
   magnetLock('magnet_lock'),
-  magnetUnlock('magnet_unlock');
+  magnetUnlock('magnet_unlock'),
+  vaultLock('vault_lock'),
+  vaultUnlock('vault_unlock'),
+  shutterLock('shutter_lock'),
+  shutterUnlock('shutter_unlock'),
+  airlockLock('airlock_lock'),
+  airlockUnlock('airlock_unlock'),
+  marimbaLock('marimba_lock'),
+  marimbaUnlock('marimba_unlock'),
+  dropLock('drop_lock'),
+  dropUnlock('drop_unlock'),
+  fobLock('fob_lock'),
+  fobUnlock('fob_unlock');
 
   const MagneticSound(this.wireName);
   final String wireName;
@@ -44,7 +56,19 @@ enum MotorSound {
   metal('Metal latch', MagneticSound.lock, MagneticSound.unlock),
   deep('Deep clunk', MagneticSound.deepLock, MagneticSound.deepUnlock),
   chime('Glass chime', MagneticSound.chimeLock, MagneticSound.chimeUnlock),
-  magnet('Soft magnet', MagneticSound.magnetLock, MagneticSound.magnetUnlock);
+  magnet('Soft magnet', MagneticSound.magnetLock, MagneticSound.magnetUnlock),
+  vault('Bank vault', MagneticSound.vaultLock, MagneticSound.vaultUnlock),
+  shutter('Shutter', MagneticSound.shutterLock, MagneticSound.shutterUnlock),
+  airlock('Airlock', MagneticSound.airlockLock, MagneticSound.airlockUnlock),
+  marimba('Marimba', MagneticSound.marimbaLock, MagneticSound.marimbaUnlock),
+  drop('Water drop', MagneticSound.dropLock, MagneticSound.dropUnlock),
+  fob('Car remote', MagneticSound.fobLock, MagneticSound.fobUnlock);
+
+  /// Settings order: left and right column.
+  static const columns = [
+    [metal, deep, vault, shutter, airlock],
+    [chime, magnet, marimba, drop, fob],
+  ];
 
   const MotorSound(this.label, this.lock, this.unlock);
   final String label;

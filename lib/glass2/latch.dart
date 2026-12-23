@@ -379,7 +379,6 @@ class LatchState extends State<Latch> with TickerProviderStateMixin {
                 pose.power,
                 flash,
                 0,
-                0,
               ],
             ),
           ),
@@ -678,8 +677,8 @@ class Inscription {
   void dispose() => image?.dispose();
 }
 
-/// One of a few, in the material of the latch. The lens slides over ribbed
-/// glass and reads the option beneath it. Drag it or tap an option.
+/// One of a few, in the material of the latch. The lens slides along
+/// the channel and reads the option beneath it. Drag it or tap an option.
 class Choice<T> extends StatefulWidget {
   const Choice({
     super.key,
@@ -799,7 +798,6 @@ class _ChoiceState<T> extends State<Choice<T>> {
                     pose.lamp.dy,
                     pose.power,
                     0,
-                    .6,
                     1,
                   ],
                 ),

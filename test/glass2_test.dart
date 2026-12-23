@@ -16,7 +16,11 @@ import 'package:scooter_key/main.dart';
 import 'package:scooter_key/scooter.dart';
 import 'package:scooter_key/unlock_slider.dart';
 
+import 'package:scooter_key/protocol.dart';
+import 'package:scooter_key/xiaomi_auth.dart';
+
 import 'session_test.dart' show FakeRadio, MemoryVault, fixtureOwner;
+import 'ui_test.dart' show FakeXiaomiDriver;
 
 /// Set SCOOTER_PREVIEW to a folder to write the pictures used in the docs.
 final preview = Platform.environment['SCOOTER_PREVIEW'];
@@ -481,6 +485,13 @@ void main() {
     final metal = tester.getRect(find.text('Metal latch'));
     final chime = tester.getRect(find.text('Glass chime'));
     final deep = tester.getRect(find.text('Deep clunk'));
+    expect(
+      MotorSound.columns.expand((c) => c).toSet(),
+      MotorSound.values.toSet(),
+    );
+    for (final cue in MotorSound.values.expand((s) => [s.lock, s.unlock])) {
+      expect(File('assets/sounds/${cue.wireName}.wav').existsSync(), isTrue);
+    }
     expect(chime.top, metal.top);
     expect(chime.left, greaterThan(metal.right));
     expect(deep.left, metal.left);
@@ -671,35 +682,114 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Test scooter'), findsOneWidget);
     expect(find.text('••:••:••:00:11:22'), findsOneWidget);
-    // The saved key was passcode protected, so its PIN field is open.
-    expect(find.text('Scooter PIN'), findsOneWidget);
+    expect(find.byType(TextField), findsNothing);
     await shoot(tester, 'v2-night-key');
-    await tester.tap(find.bySemanticsLabel('No passcode'));
-    await tester.pumpAndSettle();
+
+    Future<void> tap(Finder target) async {
+      await tester.ensureVisible(target);
+      await tester.pumpAndSettle();
+      await tester.tap(target);
+      await tester.pumpAndSettle();
+    }
+
+    // Typing a key by hand is two steps away, behind the Xiaomi sign-in.
+    await tap(find.text('Replace key'));
+    expect(find.text('Sign in with Xiaomi'), findsOneWidget);
+    expect(find.textContaining('Import owner key'), findsNothing);
+    await shoot(tester, 'v2-night-replace');
+    await tap(find.text('Other ways'));
+    expect(find.textContaining('Import owner key'), findsOneWidget);
+    await tap(find.textContaining('manual BLE key'));
+    expect(find.text('Enter key manually'), findsOneWidget);
+    // With passcode comes first and is preselected.
+    expect(
+      tester.getRect(find.bySemanticsLabel('With passcode')).left,
+      lessThan(tester.getRect(find.bySemanticsLabel('No passcode')).left),
+    );
+    expect(find.text('Scooter PIN'), findsOneWidget);
+    await shoot(tester, 'v2-night-manual');
+    await tap(find.bySemanticsLabel('No passcode'));
     expect(find.text('Scooter PIN'), findsNothing);
     await tester.enterText(find.byType(TextField).first, 'ab cd');
     await tester.pumpAndSettle();
     expect(find.text('4 of 64'), findsOneWidget);
-    await tester.ensureVisible(find.text('Verify & connect'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Verify & connect'));
-    await tester.pumpAndSettle();
+    await tap(find.text('Verify & connect'));
     expect(find.textContaining('Check your 64-character'), findsOneWidget);
-    await tester.scrollUntilVisible(
-      find.text('Forget scooter'),
-      200,
-      scrollable: find.byType(Scrollable).first,
-    );
+    await tester.pageBack();
     await tester.pumpAndSettle();
-    await shoot(tester, 'v2-night-key-2');
-    await tester.tap(find.text('Forget scooter'));
+    await tester.pageBack();
     await tester.pumpAndSettle();
+    expect(find.text('Key settings'), findsOneWidget);
+
+    await tap(find.text('Forget scooter'));
     expect(find.text('Forget scooter?'), findsOneWidget);
     await tester.tap(find.text('Cancel'));
     await tester.pumpAndSettle();
     expect(vault.saved, isNotNull);
     expect(radio.peripheral.writes, 0);
     expect(tester.takeException(), isNull);
+    await d.release();
+  });
+
+  testWidgets('Replace key signs in, asks for the PIN and saves a new key', (
+    tester,
+  ) async {
+    final radio = _Reconnecting();
+    radio.peripheral.locked = true;
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(384, 832);
+    addTearDown(tester.view.reset);
+    final vault = MemoryVault()
+      ..settings = night
+      ..saved = Profile('local-test-1234', fixtureOwner, name: 'Old name');
+    d = Dashboard(vault: vault, radio: radio);
+    final driver = FakeXiaomiDriver(
+      result: [
+        OwnedScooter(
+          did: '7',
+          name: 'New name',
+          mac: 'AA:BB:CC:00:11:22',
+          keyHex: fixtureOwner.encrypted,
+          keyFormat: KeyFormat.pinEncrypted,
+        ),
+      ],
+    );
+    await tester.pumpWidget(
+      RepaintBoundary(
+        key: frame,
+        child: ScooterApp(d, authDriver: driver),
+      ),
+    );
+    await tester.pumpAndSettle();
+    Future<void> tap(Finder target) async {
+      if (target.evaluate().isEmpty) {
+        await tester.scrollUntilVisible(
+          target,
+          200,
+          scrollable: find.byType(Scrollable).first,
+        );
+      }
+      await tester.ensureVisible(target);
+      await tester.pumpAndSettle();
+      await tester.tap(target);
+      await tester.pumpAndSettle();
+    }
+
+    await tap(find.byTooltip('Settings'));
+    await tap(find.text('Key settings'));
+    await tap(find.text('Replace key'));
+    await tap(find.text('Sign in with Xiaomi'));
+    expect(find.text('New name'), findsOneWidget);
+    await tester.enterText(find.byType(TextField), fixtureOwner.pin);
+    await tester.pumpAndSettle();
+    await shoot(tester, 'v2-night-replace-pin');
+    await tap(find.text('Verify & connect'));
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pumpAndSettle();
+    expect(d.error, isNull);
+    expect(vault.saved!.name, 'New name');
+    expect(find.text('Locked'), findsOneWidget);
+    expect(radio.peripheral.writes, 0);
     await d.release();
   });
 
@@ -740,4 +830,12 @@ void main() {
       await shoot(tester, 'v2-fit-$name-settings');
     });
   }
+}
+
+/// A scooter that accepts a new session after the old one is closed.
+class _Reconnecting extends FakeRadio {
+  @override
+  Future<Link> connect(String id) async => peripheral
+    ..closed = false
+    ..pub.clear();
 }

@@ -655,6 +655,11 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('90% charge alert'));
     final details = find.text('Show battery details on dashboard');
+    await tester.scrollUntilVisible(
+      details,
+      -200,
+      scrollable: find.byType(Scrollable).first,
+    );
     await tester.ensureVisible(details);
     await tester.pumpAndSettle();
     await tester.tap(details);

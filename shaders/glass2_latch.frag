@@ -16,7 +16,6 @@ uniform float ink;     // label opacity
 uniform vec2 touch;
 uniform float power;
 uniform float flash;
-uniform float ribs;    // engraved lines, 0 for none
 uniform float reading; // 1 when the lens magnifies the text under its middle
 uniform sampler2D label;
 out vec4 fragColor;
@@ -24,20 +23,17 @@ out vec4 fragColor;
 float sdf(vec2 p, vec2 b, float r) { vec2 q = abs(p) - b + r; return min(max(q.x, q.y), 0.) + length(max(q, 0.)) - r; }
 float mark(vec2 p) { vec2 u = p / size; return (u.x < 0. || u.x > 1. || u.y < 0. || u.y > 1.) ? 0. : texture(label, u).a * ink; }
 
-// Fine vertical flutes cut into the bed, as on the Magnetic controls.
-float flute(vec2 p) {
-  if (ribs <= 0.) return 0.;
-  float x = abs(fract((p.x - size.x * .5) / (size.y * .135) + .5) - .5) * size.y * .135;
-  return ribs * smoothstep(1.1, .25, x);
-}
-
 // Light held by the channel at a point. Shared by the bed and the lens.
 vec3 held(vec2 p) {
   float x = origin < .5 ? p.x : size.x - p.x;
-  float head = origin < .5 ? lens.x : size.x - lens.x;
+  // The light fills the whole lens and ends along its rounded leading edge.
+  float r = lens.w * .5, dy = min(abs(p.y - lens.y), r);
+  float nose = (origin < .5 ? lens.x : size.x - lens.x) + lens.z * .5 - r;
+  float head = nose + sqrt(max(r * r - dy * dy, 0.));
   float y = (p.y - size.y * .5) / (size.y * .5);
-  float along = clamp(x / max(head, 1.), 0., 1.);
-  float inside = smoothstep(14., -14., x - head);
+  float along = clamp(x / max(nose + r - lens.z * .75, r), 0., 1.);
+  float loose = pow(dy / r, 6.) * 34.;
+  float inside = 1. - smoothstep(-8. - loose, 2. + loose * .3, x - head);
   float tube = .34 + .66 * exp(-y * y * 3.2);
   vec3 c = from * inside * trail * mix(.10, 1., along * along) * tube;
   if (phase >= 0.) {
@@ -75,12 +71,11 @@ void main() {
   float shadow = exp(-max(sdf(p - lens.xy - vec2(0., 5.), b, b.y), 0.) / 7.) * mix(.62, .26, day);
   rgb *= 1. - shadow;
   if (day < .5) {
-    rgb += fall + lowlight + vec3(.80, .92, .95) * flute(p) * .085;
+    rgb += fall + lowlight;
     float text = mark(p);
     rgb = mix(rgb, vec3(.90, .95, .96) + fall * .4, text * .86);
   } else {
     float k = clamp(max(fall.r, max(fall.g, fall.b)) * 1.05, 0., .92);
-    rgb *= 1. - flute(p) * .10;
     rgb = rgb * (1. - k) + from * k; a = max(a, k);
     float h = clamp(glow * seat * (exp((d + 2.) / 9.) * .5 + hair * .5), 0., .8);
     rgb = rgb * (1. - h) + hint * h; a = max(a, h);
@@ -99,11 +94,17 @@ void main() {
     // A reading lens scales evenly, so wide letters keep their shape.
     vec2 src = mix(lens.xy + axis + (q - axis) * mix(.80, -.55, shoulder),
                    lens.xy + q * .94 - (q - axis) * shoulder * vec2(1.15, .30), reading);
-    vec2 split = n * min(shoulder, .5) * 2.4;
+    // Letters slide in at the rim unbroken and grow towards the middle.
+    vec2 at = mix(lens.xy + axis + (q - axis) * mix(.78, 1., shoulder), src, reading);
+    vec2 split = n * min(shoulder, .5) * mix(1.2, 2.4, reading);
     vec3 under = held(src);
-    // Letters bend around the shoulder. The middle belongs to the padlock.
-    vec3 letters = vec3(mark(src + split), mark(src), mark(src - split)) * mix(smoothstep(.52, .80, rr), 1.15, reading) * smoothstep(.97, .86, rr);
-    float bent = flute(src) * smoothstep(1., .9, rr);
+    // Strong light keeps its colour, and the padlock keeps a calm backdrop.
+    float peak = max(under.r, max(under.g, under.b));
+    under /= 1. + 1.2 * max(peak - .30, 0.);
+    under *= 1. - .42 * (1. - reading) * (1. - day) * smoothstep(.30, .75, peak) * exp(-dot(q, q) / (b.y * b.y * .45));
+    // The middle belongs to the padlock, so letters fade before reaching it.
+    float ends = smoothstep(.50, .78, rr) * smoothstep(.55, .9, abs(n.x)) * smoothstep(1., .95, rr);
+    vec3 letters = vec3(mark(at + split), mark(at), mark(at - split)) * mix(ends, 1.15 * smoothstep(.97, .86, rr), reading);
     float rim = exp(dl / 1.3), fres = pow(rr, 3.5);
     // The studio softbox, wrapped around the shoulder.
     float win = smoothstep(.60, .74, rr) * smoothstep(.94, .84, rr) * smoothstep(.35, .95, dot(n, vec2(-.42, -.907)));
@@ -112,19 +113,22 @@ void main() {
     vec3 lc;
     if (day < .5) {
       lc = mix(vec3(.105, .135, .148), vec3(.030, .042, .048), smoothstep(-.9, .7, v.y));
-      lc += under * 1.25 + letters * .8 + bent * .10;
+      lc += under * 1.05 + letters * .8;
       lc += vec3(.82, .93, .96) * (win * .34 + rim * (up * .95 + .16) + fres * up * .16);
       lc += mix(hint, from, step(.02, trail) * .6) * crescent * (.20 + .80 * glow + .5 * trail);
     } else {
-      lc = mix(vec3(.985, .995, 1.), vec3(.86, .895, .905), smoothstep(-.9, .9, v.y));
+      // Porcelain, not paper: only the bevel may reach white.
+      lc = mix(vec3(.945, .957, .960), vec3(.868, .892, .900), smoothstep(-1., -.25, v.y));
+      lc = mix(lc, vec3(.815, .847, .858), smoothstep(-.25, .55, v.y));
+      lc = mix(lc, vec3(.885, .908, .915), smoothstep(.55, 1., v.y));
       float k = clamp(max(under.r, max(under.g, under.b)) * .75, 0., .8);
-      lc = mix(lc, from, k) - letters * .75 - bent * .09;
-      lc += win * .35 + rim * up * .4;
+      lc = mix(lc, from, k) - letters * .75;
+      lc += win * .10 + rim * up * .22;
       lc -= rim * max(n.y, 0.) * .16;
       lc = mix(lc, hint, crescent * (.18 + .42 * glow));
     }
     float t = length(p - touch);
-    lc += power * (exp(-t * t / 900.) * .16 + rim * exp(-t * t / 1500.) * .8);
+    lc += power * mix(1., .28, day) * (exp(-t * t / 900.) * .16 + rim * exp(-t * t / 1500.) * .8);
     rgb = mix(rgb, clamp(lc, 0., 1.), body);
     a = mix(a, 1., body);
   }

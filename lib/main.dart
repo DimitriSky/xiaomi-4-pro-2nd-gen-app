@@ -186,13 +186,18 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     // run(setup: ...) already releases the old session before verifying a new key.
     final result = await Navigator.push<SetupRequest>(
       context,
-      MaterialPageRoute(builder: (_) => Setup(d)),
+      MaterialPageRoute(builder: (_) => Setup(d, driver: widget.authDriver)),
     );
     if (!mounted) return;
     if (_settingsOpen && (result != null || (paired && !d.paired))) {
       Navigator.pop(context);
     }
     if (result != null) {
+      // Returning from the browser may have started a read of the old key.
+      while (d.busy && mounted) {
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+      }
+      if (!mounted) return;
       await d.run(
         setup: result.key,
         setupMac: result.mac,
@@ -663,7 +668,15 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
 class XiaomiSignInScreen extends StatefulWidget {
   final Dashboard dashboard;
   final XiaomiSignInDriver driver;
-  const XiaomiSignInScreen(this.dashboard, {required this.driver, super.key});
+  const XiaomiSignInScreen(
+    this.dashboard, {
+    required this.driver,
+    this.replacing = false,
+    super.key,
+  });
+
+  /// Replaces the saved key instead of adding the first one.
+  final bool replacing;
 
   @override
   State<XiaomiSignInScreen> createState() => _XiaomiSignInScreenState();
@@ -679,6 +692,7 @@ class _XiaomiSignInScreenState extends State<XiaomiSignInScreen> {
   QrLoginSession? _qrSession;
   String? _statusNote;
   String? _error;
+  bool _otherWays = false;
   List<OwnedScooter> _scooters = const [];
   int _selectedIndex = 0;
   KeyFormat? _explicitFormat;
@@ -833,7 +847,7 @@ class _XiaomiSignInScreenState extends State<XiaomiSignInScreen> {
   Future<void> _switchToAdvanced() async {
     final res = await Navigator.push<SetupRequest>(
       context,
-      MaterialPageRoute(builder: (_) => Setup(widget.dashboard)),
+      MaterialPageRoute(builder: (_) => Setup(widget.dashboard, manual: true)),
     );
     if (res != null && mounted) {
       Navigator.pop(context, res);
@@ -850,8 +864,9 @@ class _XiaomiSignInScreenState extends State<XiaomiSignInScreen> {
               : _explicitFormat);
     final needsPin = effectiveFormat == KeyFormat.pinEncrypted;
 
+    final v2 = context.finish.v2;
     return AppScaffold(
-      title: 'Sign in with Xiaomi',
+      title: widget.replacing ? 'Replace key' : 'Sign in with Xiaomi',
       body: SafeArea(
         child: Center(
           child: ConstrainedBox(
@@ -861,19 +876,24 @@ class _XiaomiSignInScreenState extends State<XiaomiSignInScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  const Text(
-                    'Connect your 4 Pro (2nd Gen)',
-                    style: TextStyle(fontWeight: FontWeight.w700, fontSize: 24),
-                  ),
-                  const SizedBox(height: 8),
-                  Text(
-                    'Confirm sign-in on Xiaomi’s page in your browser (or scan the QR code from another phone). ScooterKey never asks for your Xiaomi password. After one-time setup, everything works offline over Bluetooth.',
-                    style: TextStyle(
-                      color: context.finish.secondary,
-                      height: 1.45,
+                  if (!widget.replacing) ...[
+                    const Text(
+                      'Connect your 4 Pro (2nd Gen)',
+                      style: TextStyle(
+                        fontWeight: FontWeight.w700,
+                        fontSize: 24,
+                      ),
                     ),
-                  ),
-                  const SizedBox(height: 18),
+                    const SizedBox(height: 8),
+                    Text(
+                      'Confirm sign-in on Xiaomi’s page in your browser (or scan the QR code from another phone). ScooterKey never asks for your Xiaomi password. After one-time setup, everything works offline over Bluetooth.',
+                      style: TextStyle(
+                        color: context.finish.secondary,
+                        height: 1.45,
+                      ),
+                    ),
+                    const SizedBox(height: 18),
+                  ],
                   if (_signingIn)
                     SurfacePanel(
                       padding: const EdgeInsets.all(18),
@@ -924,7 +944,9 @@ class _XiaomiSignInScreenState extends State<XiaomiSignInScreen> {
                     SurfaceAction(
                       onPressed: Tactile.button(_startBrowserSignIn),
                       icon: Icons.open_in_browser_rounded,
-                      label: 'Continue in browser',
+                      label: widget.replacing
+                          ? 'Sign in with Xiaomi'
+                          : 'Continue in browser',
                     ),
                   if (_statusNote != null) ...[
                     const SizedBox(height: 14),
@@ -1069,8 +1091,8 @@ class _XiaomiSignInScreenState extends State<XiaomiSignInScreen> {
                       if (context.finish.v2)
                         Choice(
                           options: const [
-                            (KeyFormat.plain, 'Off', Icons.lock_open_rounded),
                             (KeyFormat.pinEncrypted, 'On', Icons.pin_outlined),
+                            (KeyFormat.plain, 'Off', Icons.lock_open_rounded),
                           ],
                           value: _explicitFormat,
                           onChanged: (v) => setState(() {
@@ -1139,60 +1161,86 @@ class _XiaomiSignInScreenState extends State<XiaomiSignInScreen> {
                       label: 'Verify & connect',
                     ),
                   ],
-                  const SizedBox(height: 22),
-                  Divider(color: context.finish.rule),
-                  const SizedBox(height: 12),
-                  const Text(
-                    'Import owner key data',
-                    style: TextStyle(fontWeight: FontWeight.w700, fontSize: 18),
-                  ),
-                  const SizedBox(height: 6),
-                  Text(
-                    'Paste your owner askbluetoothkey JSON (with encrypt_type 0 or 1) or scooter.env export.',
-                    style: TextStyle(
-                      color: context.finish.secondary,
-                      height: 1.4,
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  TextField(
-                    onTap: Pulse.tap.play,
-                    onTapAlwaysCalled: true,
-                    controller: _importController,
-                    minLines: 2,
-                    maxLines: 4,
-                    enableSuggestions: false,
-                    autocorrect: false,
-                    enableIMEPersonalizedLearning: false,
-                    decoration: const InputDecoration(
-                      labelText: 'Owner key JSON or .env',
-                      hintText: '{"key":"…","encrypt_type":0}',
-                      prefixIcon: Icon(Icons.data_object_rounded),
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                  Wrap(
-                    spacing: 10,
-                    runSpacing: 8,
-                    children: [
-                      OutlinedButton.icon(
-                        onPressed: Tactile.button(_loadImportedData),
-                        icon: const Icon(Icons.check_circle_outline_rounded),
-                        label: const Text('Load scooter data'),
+                  if (v2) ...[
+                    const SizedBox(height: 18),
+                    TextButton.icon(
+                      onPressed: Tactile.button(
+                        () => setState(() => _otherWays = !_otherWays),
                       ),
-                      TextButton.icon(
-                        onPressed: Tactile.button(_pasteClipboard),
-                        icon: const Icon(Icons.content_paste_rounded, size: 18),
-                        label: const Text('Paste clipboard'),
+                      style: TextButton.styleFrom(
+                        foregroundColor: context.finish.secondary,
                       ),
-                    ],
-                  ),
-                  const SizedBox(height: 14),
-                  TextButton.icon(
-                    onPressed: Tactile.button(_switchToAdvanced),
-                    icon: const Icon(Icons.tune_rounded, size: 18),
-                    label: const Text('Advanced setup (manual BLE key)'),
-                  ),
+                      icon: Icon(
+                        _otherWays
+                            ? Icons.expand_less_rounded
+                            : Icons.expand_more_rounded,
+                        size: 20,
+                      ),
+                      label: const Text('Other ways'),
+                    ),
+                  ],
+                  if (!v2 || _otherWays) ...[
+                    const SizedBox(height: 22),
+                    Divider(color: context.finish.rule),
+                    const SizedBox(height: 12),
+                    const Text(
+                      'Import owner key data',
+                      style: TextStyle(
+                        fontWeight: FontWeight.w700,
+                        fontSize: 18,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      'Paste your owner askbluetoothkey JSON (with encrypt_type 0 or 1) or scooter.env export.',
+                      style: TextStyle(
+                        color: context.finish.secondary,
+                        height: 1.4,
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    TextField(
+                      onTap: Pulse.tap.play,
+                      onTapAlwaysCalled: true,
+                      controller: _importController,
+                      minLines: 2,
+                      maxLines: 4,
+                      enableSuggestions: false,
+                      autocorrect: false,
+                      enableIMEPersonalizedLearning: false,
+                      decoration: const InputDecoration(
+                        labelText: 'Owner key JSON or .env',
+                        hintText: '{"key":"…","encrypt_type":0}',
+                        prefixIcon: Icon(Icons.data_object_rounded),
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    Wrap(
+                      spacing: 10,
+                      runSpacing: 8,
+                      children: [
+                        OutlinedButton.icon(
+                          onPressed: Tactile.button(_loadImportedData),
+                          icon: const Icon(Icons.check_circle_outline_rounded),
+                          label: const Text('Load scooter data'),
+                        ),
+                        TextButton.icon(
+                          onPressed: Tactile.button(_pasteClipboard),
+                          icon: const Icon(
+                            Icons.content_paste_rounded,
+                            size: 18,
+                          ),
+                          label: const Text('Paste clipboard'),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 14),
+                    TextButton.icon(
+                      onPressed: Tactile.button(_switchToAdvanced),
+                      icon: const Icon(Icons.tune_rounded, size: 18),
+                      label: const Text('Advanced setup (manual BLE key)'),
+                    ),
+                  ],
                 ],
               ),
             ),
@@ -1205,7 +1253,11 @@ class _XiaomiSignInScreenState extends State<XiaomiSignInScreen> {
 
 class Setup extends StatefulWidget {
   final Dashboard dashboard;
-  const Setup(this.dashboard, {super.key});
+  final XiaomiSignInDriver? driver;
+
+  /// Typing the key by hand. Otherwise a saved scooter shows its overview.
+  final bool manual;
+  const Setup(this.dashboard, {this.driver, this.manual = false, super.key});
   @override
   State<Setup> createState() => _SetupState();
 }
@@ -1220,7 +1272,12 @@ class _SetupState extends State<Setup> {
   @override
   void initState() {
     super.initState();
-    format = widget.dashboard.savedFormat ?? KeyFormat.plain;
+    format =
+        widget.dashboard.savedFormat ??
+        // Xiaomi Home normally protects the key with a passcode.
+        (widget.dashboard.preferences.finish.v2
+            ? KeyFormat.pinEncrypted
+            : KeyFormat.plain);
     if (widget.dashboard.scooterMac != null) {
       mac.text = widget.dashboard.scooterMac!;
     }
@@ -1285,6 +1342,21 @@ class _SetupState extends State<Setup> {
     ));
   }
 
+  /// The usual way: sign in, pick the scooter, type its PIN.
+  Future<void> _replace() async {
+    final result = await Navigator.push<SetupRequest>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => XiaomiSignInScreen(
+          widget.dashboard,
+          driver: widget.driver ?? XiaomiCloudSignIn(),
+          replacing: true,
+        ),
+      ),
+    );
+    if (result != null && mounted) Navigator.pop(context, result);
+  }
+
   Future<void> _forget() async {
     final ok = await showDialog<bool>(
       context: context,
@@ -1322,10 +1394,20 @@ class _SetupState extends State<Setup> {
   Widget build(BuildContext context) {
     final d = widget.dashboard;
     if (context.finish.v2) {
+      if (d.paired && !widget.manual) {
+        return AppScaffold(
+          title: 'Key settings',
+          body: KeyOverview(
+            dashboard: d,
+            onReplace: _replace,
+            onForget: _forget,
+            onPermissions: openAppSettings,
+          ),
+        );
+      }
       return AppScaffold(
-        title: d.paired ? 'Key settings' : 'Advanced setup',
-        body: KeySetup(
-          dashboard: d,
+        title: d.paired ? 'Enter key manually' : 'Advanced setup',
+        body: KeyForm(
           format: format,
           keyField: key,
           pin: pin,
@@ -1334,8 +1416,7 @@ class _SetupState extends State<Setup> {
           onFormat: _setFormat,
           onGuide: _openGuide,
           onConnect: _connect,
-          onForget: _forget,
-          onPermissions: openAppSettings,
+          onPermissions: d.paired ? null : openAppSettings,
         ),
       );
     }

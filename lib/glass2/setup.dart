@@ -11,12 +11,83 @@ import 'look.dart';
 import 'slab.dart';
 import 'stage.dart';
 
-/// Key settings and advanced setup for Glass v2. The saved key is shown as a
-/// card holding your scooter. Replacing it is one short form below.
-class KeySetup extends StatelessWidget {
-  const KeySetup({
+/// Shared page frame for the key screens.
+class _KeyPage extends StatelessWidget {
+  const _KeyPage(this.children);
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) => SafeArea(
+    bottom: false,
+    child: Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 520),
+        child: ListView(
+          padding: EdgeInsets.fromLTRB(
+            20,
+            8,
+            20,
+            MediaQuery.paddingOf(context).bottom + 24,
+          ),
+          children: children,
+        ),
+      ),
+    ),
+  );
+}
+
+/// Key settings: your scooter, and what you can do with its key.
+class KeyOverview extends StatelessWidget {
+  const KeyOverview({
     super.key,
     required this.dashboard,
+    required this.onReplace,
+    required this.onForget,
+    required this.onPermissions,
+  });
+  final Dashboard dashboard;
+  final VoidCallback onReplace, onForget, onPermissions;
+
+  @override
+  Widget build(BuildContext context) {
+    final rule = Divider(height: 1, indent: 54, color: context.finish.rule);
+    return _KeyPage([
+      _KeyCard(dashboard),
+      const SizedBox(height: 16),
+      Slab(
+        child: Column(
+          children: [
+            _LinkRow(
+              icon: Icons.key_rounded,
+              label: 'Replace key',
+              onTap: onReplace,
+            ),
+            rule,
+            _LinkRow(
+              icon: Icons.shield_outlined,
+              label: 'App permissions',
+              onTap: onPermissions,
+            ),
+          ],
+        ),
+      ),
+      const SizedBox(height: 16),
+      Slab(
+        child: _LinkRow(
+          icon: Icons.delete_outline_rounded,
+          label: 'Forget scooter',
+          danger: true,
+          onTap: onForget,
+        ),
+      ),
+    ]);
+  }
+}
+
+/// Typing the key by hand, for owners who already have it.
+class KeyForm extends StatelessWidget {
+  const KeyForm({
+    super.key,
     required this.format,
     required this.keyField,
     required this.pin,
@@ -25,197 +96,111 @@ class KeySetup extends StatelessWidget {
     required this.onFormat,
     required this.onGuide,
     required this.onConnect,
-    required this.onForget,
-    required this.onPermissions,
+    this.onPermissions,
   });
-  final Dashboard dashboard;
   final KeyFormat format;
   final TextEditingController keyField, pin, mac;
   final String? error;
   final ValueChanged<KeyFormat> onFormat;
-  final VoidCallback onGuide, onConnect, onForget, onPermissions;
+  final VoidCallback onGuide, onConnect;
+  final VoidCallback? onPermissions;
 
   @override
   Widget build(BuildContext context) {
     final f = context.finish;
-    final d = dashboard;
     final still = MediaQuery.disableAnimationsOf(context);
     final protected = format == KeyFormat.pinEncrypted;
-    Widget heading(String title, String text) => Padding(
-      padding: const EdgeInsets.fromLTRB(4, 0, 4, 14),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(title, style: mona(21, weight: 560, width: 112, color: f.text)),
-          const SizedBox(height: 6),
-          Text(
-            text,
-            style: mona(14.5, weight: 430, height: 1.45, color: f.secondary),
-          ),
-        ],
-      ),
-    );
-    return SafeArea(
-      bottom: false,
-      child: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 520),
-          child: ListView(
-            padding: EdgeInsets.fromLTRB(
-              20,
-              8,
-              20,
-              MediaQuery.paddingOf(context).bottom + 24,
+    return _KeyPage([
+      Slab(
+        padding: const EdgeInsets.fromLTRB(14, 14, 14, 16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Choice(
+              options: const [
+                (KeyFormat.pinEncrypted, 'With passcode', Icons.pin_outlined),
+                (KeyFormat.plain, 'No passcode', Icons.lock_open_rounded),
+              ],
+              value: format,
+              onChanged: onFormat,
             ),
-            children: [
-              if (d.paired) ...[
-                _KeyCard(d),
-                const SizedBox(height: 28),
-                heading(
-                  'Replace key',
-                  'Only needed after you change the passcode or pair the scooter with another account.',
-                ),
-              ] else
-                heading(
-                  'Your scooter key',
-                  'Copy it once from your own Xiaomi account. It never leaves this phone.',
-                ),
-              Slab(
-                padding: const EdgeInsets.fromLTRB(14, 16, 14, 16),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    const _FieldLabel('Scooter passcode in Xiaomi Home'),
-                    const SizedBox(height: 10),
-                    Choice(
-                      options: const [
-                        (
-                          KeyFormat.plain,
-                          'No passcode',
-                          Icons.lock_open_rounded,
-                        ),
-                        (
-                          KeyFormat.pinEncrypted,
-                          'With passcode',
-                          Icons.pin_outlined,
-                        ),
-                      ],
-                      value: format,
-                      onChanged: onFormat,
-                    ),
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(4, 10, 4, 18),
-                      child: Text(
-                        'Find it under Security settings → Passcode.',
-                        style: mona(13, weight: 430, color: f.secondary),
+            const SizedBox(height: 18),
+            _KeyField(keyField, encrypted: protected),
+            AnimatedSize(
+              duration: Duration(milliseconds: still ? 0 : 260),
+              curve: Curves.easeOutCubic,
+              alignment: Alignment.topCenter,
+              child: !protected
+                  ? const SizedBox(width: double.infinity)
+                  : Padding(
+                      padding: const EdgeInsets.only(top: 18),
+                      child: _Field(
+                        label: 'Scooter PIN',
+                        hint: 'Passcode set in Xiaomi Home',
+                        controller: pin,
+                        secret: true,
+                        keyboard: TextInputType.number,
+                        formatters: [FilteringTextInputFormatter.digitsOnly],
                       ),
                     ),
-                    _KeyField(keyField, encrypted: protected),
-                    AnimatedSize(
-                      duration: Duration(milliseconds: still ? 0 : 260),
-                      curve: Curves.easeOutCubic,
-                      alignment: Alignment.topCenter,
-                      child: !protected
-                          ? const SizedBox(width: double.infinity)
-                          : Padding(
-                              padding: const EdgeInsets.only(top: 18),
-                              child: _Field(
-                                label: 'Scooter PIN',
-                                hint: 'Passcode set in Xiaomi Home',
-                                controller: pin,
-                                secret: true,
-                                keyboard: TextInputType.number,
-                                formatters: [
-                                  FilteringTextInputFormatter.digitsOnly,
-                                ],
-                              ),
-                            ),
-                    ),
-                    const SizedBox(height: 18),
-                    _Field(
-                      label: 'Bluetooth address',
-                      note: 'optional',
-                      hint: 'AA:BB:CC:DD:EE:FF',
-                      controller: mac,
-                      valid: (text) => normalizeMac(text.trim()) != null,
-                    ),
-                  ],
-                ),
-              ),
-              if (error != null)
-                Padding(
-                  padding: const EdgeInsets.only(top: 14),
-                  child: Slab(
-                    radius: 22,
-                    tint: Glow.alarm,
-                    energy: 1.4,
-                    lamp: const Offset(.05, 20),
-                    padding: const EdgeInsets.fromLTRB(18, 14, 18, 14),
-                    child: Semantics(
-                      liveRegion: true,
-                      child: Text(
-                        error!,
-                        style: mona(
-                          14,
-                          weight: 480,
-                          height: 1.4,
-                          color: f.danger,
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              const SizedBox(height: 18),
-              SlabAction(
-                icon: Icons.bluetooth_searching_rounded,
-                label: 'Verify & connect',
-                onPressed: Tactile.button(onConnect),
-              ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(8, 14, 8, 22),
-                child: Text(
-                  'Park next to the scooter, switch it on and close Xiaomi Home. Checking the key does not lock or unlock anything.',
-                  textAlign: TextAlign.center,
-                  style: mona(
-                    13.5,
-                    weight: 430,
-                    height: 1.45,
-                    color: f.secondary,
-                  ),
-                ),
-              ),
-              Slab(
-                child: Column(
-                  children: [
-                    _LinkRow(
-                      icon: Icons.menu_book_rounded,
-                      label: 'How to get my BLE key',
-                      trailing: Icons.open_in_new_rounded,
-                      onTap: onGuide,
-                    ),
-                    Divider(height: 1, indent: 54, color: f.rule),
-                    _LinkRow(
-                      icon: Icons.shield_outlined,
-                      label: 'App permissions',
-                      onTap: onPermissions,
-                    ),
-                    if (d.paired) ...[
-                      Divider(height: 1, indent: 54, color: f.rule),
-                      _LinkRow(
-                        icon: Icons.delete_outline_rounded,
-                        label: 'Forget scooter',
-                        danger: true,
-                        onTap: onForget,
-                      ),
-                    ],
-                  ],
-                ),
-              ),
-            ],
-          ),
+            ),
+            const SizedBox(height: 18),
+            _Field(
+              label: 'Bluetooth address',
+              note: 'optional',
+              hint: 'AA:BB:CC:DD:EE:FF',
+              controller: mac,
+              valid: (text) => normalizeMac(text.trim()) != null,
+            ),
+          ],
         ),
       ),
-    );
+      if (error != null)
+        Padding(
+          padding: const EdgeInsets.only(top: 14),
+          child: Slab(
+            radius: 22,
+            tint: Glow.alarm,
+            energy: 1.4,
+            lamp: const Offset(.05, 20),
+            padding: const EdgeInsets.fromLTRB(18, 14, 18, 14),
+            child: Semantics(
+              liveRegion: true,
+              child: Text(
+                error!,
+                style: mona(14, weight: 480, height: 1.4, color: f.danger),
+              ),
+            ),
+          ),
+        ),
+      const SizedBox(height: 18),
+      SlabAction(
+        icon: Icons.bluetooth_searching_rounded,
+        label: 'Verify & connect',
+        onPressed: Tactile.button(onConnect),
+      ),
+      const SizedBox(height: 18),
+      Slab(
+        child: Column(
+          children: [
+            _LinkRow(
+              icon: Icons.menu_book_rounded,
+              label: 'How to get my BLE key',
+              trailing: Icons.open_in_new_rounded,
+              onTap: onGuide,
+            ),
+            if (onPermissions != null) ...[
+              Divider(height: 1, indent: 54, color: f.rule),
+              _LinkRow(
+                icon: Icons.shield_outlined,
+                label: 'App permissions',
+                onTap: onPermissions!,
+              ),
+            ],
+          ],
+        ),
+      ),
+    ]);
   }
 }
 

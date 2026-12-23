@@ -278,13 +278,17 @@ class _DashboardSettingsState extends State<DashboardSettings> {
                 section('Motor sounds'),
                 group([
                   // Two columns. Choosing a sound plays it.
-                  for (var row = 0; row < MotorSound.values.length / 2; row++)
+                  for (
+                    var row = 0;
+                    row < MotorSound.columns.first.length;
+                    row++
+                  )
                     Row(
                       children: [
-                        for (final column in [0, 1])
+                        for (final column in MotorSound.columns)
                           Expanded(
                             child: _SoundOption(
-                              option: MotorSound.values[row + column * 2],
+                              option: column[row],
                               value: sound,
                               onChanged: (v) =>
                                   change(() => sound = v, sound: () => v.lock),

@@ -92,6 +92,9 @@ internal class TactileFeedback(private val activity: Activity) : MethodChannel.M
     private val motorCues = setOf(
         "lock", "unlock", "deep_lock", "deep_unlock",
         "chime_lock", "chime_unlock", "magnet_lock", "magnet_unlock",
+        "vault_lock", "vault_unlock", "shutter_lock", "shutter_unlock",
+        "airlock_lock", "airlock_unlock", "marimba_lock", "marimba_unlock",
+        "drop_lock", "drop_unlock", "fob_lock", "fob_unlock",
     )
     private val motorCache = HashMap<String, ShortArray>()
 
