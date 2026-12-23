@@ -124,7 +124,7 @@ class GlassSkin extends Skin {
   );
 
   @override
-  CustomPainter logo(bool front, double progress) =>
+  CustomPainter logo(BuildContext context, bool front, double progress) =>
       KeyLine(day: day, front: front, progress: progress);
 
   @override

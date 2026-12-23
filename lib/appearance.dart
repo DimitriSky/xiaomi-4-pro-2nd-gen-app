@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'clay/skin.dart';
 import 'controls/look.dart';
 import 'controls/skin.dart';
 import 'glass2/skin.dart';
@@ -17,6 +18,7 @@ enum Finish {
     night: night2,
   ),
   instrument('Instrument', Icons.speed_rounded, InstrumentSkin()),
+  clay('Clay', Icons.bubble_chart_rounded, ClaySkin()),
   dark.legacy(
     'Dark glass',
     Icons.dark_mode_rounded,

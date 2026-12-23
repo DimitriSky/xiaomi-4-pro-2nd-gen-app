@@ -29,6 +29,7 @@ final preview = Platform.environment['SCOOTER_PREVIEW'];
 Future<void> loadFonts() async {
   final root = Platform.environment['FLUTTER_ROOT'];
   for (final (family, path) in [
+    ('Fredoka', 'assets/fonts/Fredoka.ttf'),
     ('Mona Sans', 'assets/fonts/MonaSans.ttf'),
     (
       'Roboto',
@@ -278,6 +279,7 @@ void main() {
       final first = find.text('Glass v2');
       final last = find.text('Original');
       final initial = tester.getCenter(first);
+      final distance = tester.getCenter(last).dx - initial.dx;
       expect(viewport.left, 0);
       expect(viewport.right, tester.view.physicalSize.width);
       expect(toggle.left, 20);
@@ -287,7 +289,7 @@ void main() {
       // Start in the margin that used to sit outside the picker.
       await tester.dragFrom(
         viewport.centerRight - const Offset(5, 0),
-        const Offset(-220, 0),
+        Offset(-distance, 0),
       );
       await tester.pumpAndSettle();
       expect(tester.getRect(first).left, lessThan(20));
@@ -298,7 +300,7 @@ void main() {
 
       await tester.dragFrom(
         viewport.centerLeft + const Offset(5, 0),
-        const Offset(220, 0),
+        Offset(distance, 0),
       );
       await tester.pumpAndSettle();
       expect(tester.getCenter(first), initial);

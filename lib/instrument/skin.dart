@@ -85,13 +85,14 @@ class InstrumentSkin extends Skin {
   );
 
   @override
-  CustomPainter logo(bool front, double progress) => KeyLine(
-    day: day,
-    front: front,
-    progress: progress,
-    ink: steelInk,
-    dotColor: signal,
-  );
+  CustomPainter logo(BuildContext context, bool front, double progress) =>
+      KeyLine(
+        day: day,
+        front: front,
+        progress: progress,
+        ink: steelInk,
+        dotColor: signal,
+      );
 
   @override
   CustomPainter rocker(BuildContext context, GlassPose pose, Color? tint) =>

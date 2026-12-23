@@ -293,8 +293,7 @@ void main() {
         await tester.tap(find.byTooltip('Settings'));
         await tester.pumpAndSettle();
         await capture('settings');
-        await tester.tap(find.text('Light glass'));
-        await tester.pumpAndSettle();
+        await tap('Light glass');
         expect(d.preferences.finish, Finish.light);
         await capture('light-settings');
         await tester.scrollUntilVisible(

@@ -4,11 +4,18 @@ import 'appearance.dart';
 import 'feedback.dart';
 import 'glass.dart';
 import 'glass_motion.dart';
+import 'scooter.dart' show Dashboard;
 import 'controls/slab.dart';
 
 /// Each route owns its backdrop, including during a platform push or swipe back.
 class AppScaffold extends StatelessWidget {
-  const AppScaffold({super.key, required this.body, this.title});
+  const AppScaffold({
+    super.key,
+    required this.body,
+    this.title,
+    this.dashboard,
+  });
+  final Dashboard? dashboard;
   final Widget body;
   final String? title;
 
@@ -28,7 +35,11 @@ class AppScaffold extends StatelessWidget {
       body: body,
     );
     if (!finish.glass) return scaffold;
-    if (finish.v2) return finish.skin!.background(context, scaffold);
+    if (finish.skin case final skin?) {
+      return dashboard == null
+          ? skin.background(context, scaffold)
+          : skin.dashboard(context, dashboard!, scaffold);
+    }
     return CustomPaint(painter: _Backdrop(finish.day), child: scaffold);
   }
 }

@@ -169,7 +169,9 @@ class _KeyBrandState extends State<KeyBrand>
   @override
   Widget build(BuildContext context) {
     final f = context.finish;
-    final style = mona(17, weight: 600, width: 112, color: f.text);
+    final style =
+        f.skin!.brandStyle(context) ??
+        mona(17, weight: 600, width: 112, color: f.text);
     final word = Text('ScooterKey', style: style);
     return FittedBox(
       fit: BoxFit.scaleDown,
@@ -181,8 +183,9 @@ class _KeyBrandState extends State<KeyBrand>
           return Row(
             children: [
               CustomPaint(
-                size: const Size.square(30),
+                size: Size.square(f.skin!.markSize),
                 painter: f.skin!.logo(
+                  context,
                   widget.front,
                   Curves.easeInOutCubic.transform((t / .72).clamp(0, 1)),
                 ),

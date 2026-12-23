@@ -4,6 +4,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:scooter_key/appearance.dart';
+import 'package:scooter_key/clay/material.dart';
 import 'package:scooter_key/controls/dashboard.dart';
 import 'package:scooter_key/controls/latch.dart';
 import 'package:scooter_key/controls/picker.dart';
@@ -61,6 +62,12 @@ void expectResources(Dashboard d, Finish finish) {
   } else if (finish == Finish.instrument) {
     expect(d.assets, isA<Machined>());
     expect(d.assets!.images, hasLength(21));
+  } else if (finish == Finish.clay) {
+    expect(d.assets, isA<ClayParts>());
+    expect(
+      d.assets!.images.keys,
+      unorderedEquals(['iris', 'poppy', 'figures', 'grain']),
+    );
   } else if (!finish.v2) {
     expect(d.assets, isNull);
     final plate = GlassPlate();
@@ -256,7 +263,12 @@ void main() {
     },
   );
 
-  for (final finish in [Finish.night2, Finish.day2, Finish.instrument]) {
+  for (final finish in [
+    Finish.night2,
+    Finish.day2,
+    Finish.instrument,
+    Finish.clay,
+  ]) {
     testWidgets(
       '${finish.name} picker uses thumbnails and never loads another skin',
       (tester) async {

@@ -85,7 +85,10 @@ class _LatchDashboardState extends State<LatchDashboard> {
                                 color: context.finish.text,
                               ),
                             )
-                          : const Icon(Icons.refresh_rounded),
+                          : context.finish.skin!.headerIcon(
+                              context,
+                              Icons.refresh_rounded,
+                            ),
                     ),
                     const SizedBox(width: 10),
                   ],
@@ -94,7 +97,10 @@ class _LatchDashboardState extends State<LatchDashboard> {
                     onPressed: d.busy
                         ? null
                         : Tactile.button(widget.onSettings),
-                    icon: const Icon(Icons.tune_rounded),
+                    icon: context.finish.skin!.headerIcon(
+                      context,
+                      Icons.tune_rounded,
+                    ),
                   ),
                 ],
               ),
@@ -151,7 +157,9 @@ class _LatchDashboardState extends State<LatchDashboard> {
           end: Alignment.bottomCenter,
           colors: [
             for (final a in [0.0, .9, .9])
-              context.finish.floor.withValues(alpha: a),
+              context.finish.floor.withValues(
+                alpha: a * context.finish.floor.a,
+              ),
           ],
           stops: const [0, .4, 1],
         ),
@@ -196,10 +204,23 @@ class _LatchDashboardState extends State<LatchDashboard> {
               ? '90% alert active'
               : 'Keep the app open for the 90% alert')
         : null;
-    final below =
-        (details ? 78.0 : 0.0) +
-        (note == null ? 0 : 30) +
-        (d.error == null ? 0 : 92);
+    final noteStyle = mona(
+      13,
+      weight: d.chargeReached ? 650 : 450,
+      color: d.chargeReached ? f.accent : f.secondary,
+    );
+    var below = (details ? 78.0 : 0.0) + (d.error == null ? 0 : 92);
+    if (note != null) {
+      // The charge alert can wrap at larger system font sizes. Reserve the
+      // actual lines so the fixed latch doesn't cover the end of the message.
+      final text = TextPainter(
+        text: TextSpan(text: note, style: noteStyle),
+        textScaler: MediaQuery.textScalerOf(context),
+        textDirection: Directionality.of(context),
+      )..layout(maxWidth: width);
+      below += math.max(30, text.height + 14);
+      text.dispose();
+    }
     return Column(
       mainAxisAlignment: MainAxisAlignment.center,
       children: [
@@ -243,14 +264,9 @@ class _LatchDashboardState extends State<LatchDashboard> {
         if (note != null)
           Semantics(
             liveRegion: d.chargeReached,
-            child: Text(
-              note,
-              textAlign: TextAlign.center,
-              style: mona(
-                13,
-                weight: d.chargeReached ? 650 : 450,
-                color: d.chargeReached ? f.accent : f.secondary,
-              ),
+            child: Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Text(note, textAlign: TextAlign.center, style: noteStyle),
             ),
           ),
       ],

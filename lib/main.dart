@@ -212,6 +212,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) => AppScaffold(
+    dashboard: d,
     body: SafeArea(
       bottom: false,
       child: ListenableBuilder(

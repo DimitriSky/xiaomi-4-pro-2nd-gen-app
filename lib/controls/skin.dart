@@ -78,7 +78,16 @@ abstract class Skin {
   double get metricsOffset => -10;
   CustomPainter? footer(BuildContext context) => null;
 
+  /// A finish can light the entire dashboard from the motor state, including
+  /// the areas behind the system bars. Other routes use the plain backdrop.
+  Widget dashboard(BuildContext context, Dashboard d, Widget child) =>
+      background(context, child);
   Widget background(BuildContext context, Widget child);
+  TextStyle? brandStyle(BuildContext context) => null;
+  double get markSize => 30;
+  Widget headerIcon(BuildContext context, IconData icon) => Icon(icon);
+  TextStyle? get latchStyle => null;
+  CustomPainter? padlock(BuildContext context, double open) => null;
   Widget panel(
     BuildContext context,
     Dashboard d,
@@ -93,7 +102,7 @@ abstract class Skin {
     bool feather,
   );
   Widget keyPicture(BuildContext context, Dashboard d);
-  CustomPainter logo(bool front, double progress);
+  CustomPainter logo(BuildContext context, bool front, double progress);
   Widget slab(BuildContext context, Slab slab, GlassPose pose, Widget child);
   CustomPainter rocker(BuildContext context, GlassPose pose, Color? tint);
   Widget choice(BuildContext context, ChoiceFrame frame, Widget child);

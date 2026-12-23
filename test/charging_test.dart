@@ -565,6 +565,8 @@ void main() {
       await tap(find.byTooltip('Settings'));
       await tap(find.byTooltip('Increase divider'));
       expect(d.preferences.divider, 1.3);
+      await tester.ensureVisible(find.text('Light glass'));
+      await tester.pumpAndSettle();
       await tap(find.text('Light glass'));
       await tap(find.text('Blue light on Lock'));
       await tap(find.text('Green light on Unlock'));

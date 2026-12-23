@@ -358,19 +358,24 @@ class LatchState extends State<Latch> with TickerProviderStateMixin {
     final slid = _request == null ? _slide : 0.0;
     final left = (_request ?? widget.locked) != false;
     final near = handle.width + (wide ? 12.0 : 16.0), far = wide ? 16.0 : 22.0;
-    _label.layout(size, [
-      if (!open)
-        (
-          text: _shown,
-          icon: null,
-          area: Rect.fromLTRB(
-            left ? near : far,
-            0,
-            size.width - (left ? far : near),
-            size.height,
+    _label.layout(
+      size,
+      [
+        if (!open)
+          (
+            text: _shown,
+            icon: null,
+            area: Rect.fromLTRB(
+              left ? near : far,
+              0,
+              size.width - (left ? far : near),
+              size.height,
+            ),
           ),
-        ),
-    ], MediaQuery.textScalerOf(context));
+      ],
+      MediaQuery.textScalerOf(context),
+      style: f.skin!.latchStyle,
+    );
     // While a slide is in progress the channel fills behind the lens.
     final trail = math.max(light.trail, slid == 0 ? 0.0 : pose.position);
     final flash = _flash.isAnimating
@@ -418,7 +423,9 @@ class LatchState extends State<Latch> with TickerProviderStateMixin {
                 opacity: 1 - spread,
                 child: CustomPaint(
                   size: const Size(26, 28),
-                  painter: Padlock(pose.position.clamp(0, 1), f.text),
+                  painter:
+                      f.skin!.padlock(context, pose.position.clamp(0, 1)) ??
+                      Padlock(pose.position.clamp(0, 1), f.text),
                 ),
               ),
             ),
@@ -440,7 +447,9 @@ class LatchState extends State<Latch> with TickerProviderStateMixin {
                         else
                           CustomPaint(
                             size: const Size(24, 26),
-                            painter: Padlock(1, f.text),
+                            painter:
+                                f.skin!.padlock(context, 1) ??
+                                Padlock(1, f.text),
                           ),
                         SizedBox(width: searching ? 9 : 13),
                         Opacity(
@@ -451,7 +460,9 @@ class LatchState extends State<Latch> with TickerProviderStateMixin {
                                       ? widget.stage ?? 'Connecting…'
                                       : 'Reconnect'
                                 : _shown,
-                            style: mona(17, weight: 600, color: f.text),
+                            style:
+                                f.skin!.latchStyle?.copyWith(color: f.text) ??
+                                mona(17, weight: 600, color: f.text),
                           ),
                         ),
                       ],
@@ -595,8 +606,9 @@ class Inscription {
     List<Engraving> marks,
     TextScaler scaler, {
     double fontSize = 17,
+    TextStyle? style,
   }) {
-    final key = [size, scaler, fontSize, ...marks];
+    final key = [size, scaler, fontSize, ?style, ...marks];
     if (listEquals(_key, key)) return;
     _key = key;
     image?.dispose();
@@ -604,7 +616,7 @@ class Inscription {
     final recorder = ui.PictureRecorder();
     final canvas = Canvas(recorder)..scale(density);
     for (final mark in marks) {
-      _engrave(canvas, mark, scaler, fontSize);
+      _engrave(canvas, mark, scaler, fontSize, style);
     }
     final picture = recorder.endRecording();
     image = picture.toImageSync(
@@ -619,6 +631,7 @@ class Inscription {
     Engraving mark,
     TextScaler scaler,
     double fontSize,
+    TextStyle? style,
   ) {
     TextPainter painter(String text, TextStyle style) => TextPainter(
       textDirection: TextDirection.ltr,
@@ -628,7 +641,7 @@ class Inscription {
     )..layout();
     final word = painter(
       mark.text,
-      mona(fontSize, weight: 560, color: Colors.white),
+      style ?? mona(fontSize, weight: 560, color: Colors.white),
     );
     final icon = mark.icon == null
         ? null
