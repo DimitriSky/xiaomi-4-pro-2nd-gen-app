@@ -181,7 +181,7 @@ class _DashboardSettingsState extends State<DashboardSettings> {
   @override
   Widget build(BuildContext context) {
     final d = widget.dashboard;
-    final v2 = context.finish.v2;
+    final v2 = context.finish.v2, steel = context.finish.steel;
     return AppScaffold(
       title: 'Settings',
       body: SafeArea(
@@ -238,23 +238,28 @@ class _DashboardSettingsState extends State<DashboardSettings> {
                   group([
                     // Glass v2 has one latch, so there is nothing to switch off.
                     if (!v2) toggle('Glass controls', glass, (v) => glass = v),
-                    toggle(
-                      v2 ? 'Light on Lock' : 'Blue light on Lock',
-                      lockLight,
-                      (v) => lockLight = v,
-                      color: v2 ? Glow.of(true, context.finish.day) : lockBlue,
-                      enabled: glass || v2,
-                    ),
-                    toggle(
-                      v2 ? 'Light on Unlock' : 'Green light on Unlock',
-                      unlockLight,
-                      (v) => unlockLight = v,
-                      color: v2
-                          ? Glow.of(false, context.finish.day)
-                          : unlockGreen,
-                      enabled: glass || v2,
-                    ),
-                    Divider(height: 1, color: context.finish.rule),
+                    // Metal has no resting light. The pilot lamp is the status.
+                    if (!steel) ...[
+                      toggle(
+                        v2 ? 'Light on Lock' : 'Blue light on Lock',
+                        lockLight,
+                        (v) => lockLight = v,
+                        color: v2
+                            ? Glow.of(true, context.finish.day)
+                            : lockBlue,
+                        enabled: glass || v2,
+                      ),
+                      toggle(
+                        v2 ? 'Light on Unlock' : 'Green light on Unlock',
+                        unlockLight,
+                        (v) => unlockLight = v,
+                        color: v2
+                            ? Glow.of(false, context.finish.day)
+                            : unlockGreen,
+                        enabled: glass || v2,
+                      ),
+                      Divider(height: 1, color: context.finish.rule),
+                    ],
                     toggle(
                       'Show battery details on dashboard',
                       showBattery,
@@ -541,6 +546,7 @@ class _ThemeSelector extends StatelessWidget {
   final ValueChanged<Finish> onChanged;
   static const _options = [
     Finish.night2,
+    Finish.instrument,
     Finish.dark,
     Finish.light,
     Finish.original,

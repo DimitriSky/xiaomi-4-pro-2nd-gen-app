@@ -9,19 +9,28 @@ enum Finish {
   day2('Glass v2 day', Icons.wb_sunny_rounded),
   dark('Dark glass', Icons.dark_mode_rounded),
   light('Light glass', Icons.light_mode_rounded),
-  original('Original', Icons.layers_outlined);
+  original('Original', Icons.layers_outlined),
+  instrument('Instrument', Icons.speed_rounded);
 
   const Finish(this.label, this.icon);
   final String label;
   final IconData icon;
   bool get glass => this != original;
-  bool get v2 => this == night2 || this == day2;
-  bool get day => this == light || this == day2;
+
+  /// Built from the Glass v2 components, in glass or in metal.
+  bool get v2 => this == night2 || this == day2 || steel;
+  bool get steel => this == instrument;
+  bool get day => this == light || this == day2 || steel;
 
   /// Where the Glass v2 page ends, behind the latch.
-  Color get floor => day ? const Color(0xffd2dbdd) : const Color(0xff0a1114);
+  Color get floor => steel
+      ? const Color(0xffc3c0ba)
+      : day
+      ? const Color(0xffd2dbdd)
+      : const Color(0xff0a1114);
 
   Color get base => switch (this) {
+    instrument => const Color(0xffcac7c1),
     night2 => const Color(0xff070c0e),
     day2 => const Color(0xffe9eeed),
     light => const Color(0xffe5e0d7),
@@ -29,6 +38,7 @@ enum Finish {
     original => const Color(0xff101412),
   };
   Color get surface => switch (this) {
+    instrument => const Color(0xffd8d5cf),
     night2 => const Color(0xff141c1f),
     day2 => const Color(0xfff6f9f8),
     light => const Color(0xfff7f4ee),
@@ -36,6 +46,7 @@ enum Finish {
     original => const Color(0xff1a201d),
   };
   Color get text => switch (this) {
+    instrument => const Color(0xff161615),
     night2 => const Color(0xffedf4f5),
     day2 => const Color(0xff14211f),
     light => const Color(0xff241f18),
@@ -43,6 +54,7 @@ enum Finish {
     original => const Color(0xfff4f6f3),
   };
   Color get secondary => switch (this) {
+    instrument => const Color(0xff403e39),
     night2 => const Color(0xff93a5ab),
     day2 => const Color(0xff4b5e63),
     light => const Color(0xff60594f),
@@ -50,6 +62,7 @@ enum Finish {
     original => const Color(0xffa7b0a9),
   };
   Color get accent => switch (this) {
+    instrument => const Color(0xff8a300a),
     night2 => const Color(0xffffb27c),
     day2 => const Color(0xffa93a0b),
     light => const Color(0xff38680c),
@@ -57,6 +70,7 @@ enum Finish {
   };
   Color get blue => day ? const Color(0xff15568b) : const Color(0xffbcd6ff);
   Color get rule => switch (this) {
+    instrument => const Color(0x38201d18),
     night2 => const Color(0x1fb9d6df),
     day2 => const Color(0x26304a52),
     light => const Color(0x30605139),

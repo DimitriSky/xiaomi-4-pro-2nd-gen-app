@@ -7,6 +7,8 @@ import '../charging.dart';
 import '../feedback.dart';
 import '../readings.dart' show Reading;
 import '../scooter.dart';
+import '../instrument/panel.dart';
+import '../instrument/parts.dart';
 import 'latch.dart';
 import 'look.dart';
 import 'mark.dart';
@@ -51,7 +53,10 @@ class _Glass2DashboardState extends State<Glass2Dashboard> {
       children: [
         _page(
           Padding(
-            padding: const EdgeInsets.only(top: 6, bottom: 4),
+            padding: EdgeInsets.only(
+              top: 6,
+              bottom: context.finish.steel ? 12 : 4,
+            ),
             child: MediaQuery.withClampedTextScaling(
               maxScaleFactor: 1.25,
               child: Row(
@@ -100,6 +105,7 @@ class _Glass2DashboardState extends State<Glass2Dashboard> {
             ),
           ),
         ),
+        if (context.finish.steel) const Seam(),
         Expanded(
           child: LayoutBuilder(
             builder: (context, box) {
@@ -154,23 +160,26 @@ class _Glass2DashboardState extends State<Glass2Dashboard> {
           stops: const [0, .4, 1],
         ),
       ),
-      child: Padding(
-        padding: EdgeInsets.only(top: 26, bottom: bottom),
-        child: _page(
-          Latch(
-            locked: d.data?.locked,
-            busy: d.busy,
-            reading: d.readingStatus,
-            stage: d.progress,
-            succeeded: d.verified || d.demo,
-            drag: _drag,
-            lockLight: d.preferences.lockLight,
-            unlockLight: d.preferences.unlockLight,
-            wideHandle: d.preferences.wideLatch,
-            fillUnlocked: d.preferences.fillUnlocked,
-            onLock: () => d.run(desired: true),
-            onUnlock: () => d.run(desired: false),
-            onReconnect: d.reconnect,
+      child: CustomPaint(
+        painter: context.finish.steel ? const SteelPlate(shade: false) : null,
+        child: Padding(
+          padding: EdgeInsets.only(top: 26, bottom: bottom),
+          child: _page(
+            Latch(
+              locked: d.data?.locked,
+              busy: d.busy,
+              reading: d.readingStatus,
+              stage: d.progress,
+              succeeded: d.verified || d.demo,
+              drag: _drag,
+              lockLight: d.preferences.lockLight,
+              unlockLight: d.preferences.unlockLight,
+              wideHandle: d.preferences.wideLatch,
+              fillUnlocked: d.preferences.fillUnlocked,
+              onLock: () => d.run(desired: true),
+              onUnlock: () => d.run(desired: false),
+              onReconnect: d.reconnect,
+            ),
           ),
         ),
       ),
@@ -203,19 +212,28 @@ class _Glass2DashboardState extends State<Glass2Dashboard> {
               clipBehavior: Clip.none,
               children: [
                 type,
-                Positioned.fill(
-                  child: IgnorePointer(
-                    child: Stage(
-                      locked: data?.locked,
-                      battery: data?.battery,
-                      charging: d.stats.charging == true,
-                      searching: d.busy && d.readingStatus,
-                      idle: idle,
-                      drag: _drag,
-                      feather: feather,
+                if (context.finish.steel)
+                  const Positioned(
+                    left: 9,
+                    bottom: 34,
+                    width: 372,
+                    height: 318,
+                    child: CustomPaint(painter: SteelScooter()),
+                  )
+                else
+                  Positioned.fill(
+                    child: IgnorePointer(
+                      child: Stage(
+                        locked: data?.locked,
+                        battery: data?.battery,
+                        charging: d.stats.charging == true,
+                        searching: d.busy && d.readingStatus,
+                        idle: idle,
+                        drag: _drag,
+                        feather: feather,
+                      ),
                     ),
                   ),
-                ),
               ],
             ),
           ),
@@ -254,13 +272,19 @@ class _Glass2DashboardState extends State<Glass2Dashboard> {
             if (data?.total != null)
               'Odometer ${data!.total!.toStringAsFixed(1)} km',
           ].join(', '),
-          child: _picture(
-            width,
-            available,
-            below,
-            idle: false,
-            type: _Readout(d),
-          ),
+          child: f.steel
+              ? SizedBox(
+                  height: math.max(300, available - below),
+                  width: math.min(width, 480),
+                  child: InstrumentPanel(d, drag: _drag),
+                )
+              : _picture(
+                  width,
+                  available,
+                  below,
+                  idle: false,
+                  type: _Readout(d),
+                ),
         ),
         if (d.error != null)
           _page(
@@ -272,7 +296,7 @@ class _Glass2DashboardState extends State<Glass2Dashboard> {
         if (details)
           // The slab overlaps the lit floor, which gives the frost its color.
           Transform.translate(
-            offset: const Offset(0, -10),
+            offset: Offset(0, f.steel ? 6 : -10),
             child: _page(
               TweenAnimationBuilder<Color?>(
                 tween: ColorTween(end: Glow.of(data?.locked, f.day)),

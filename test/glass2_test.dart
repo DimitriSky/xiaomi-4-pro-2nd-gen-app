@@ -326,7 +326,9 @@ void main() {
       expect(mode.width, 480);
       expect(mode.center.dx, strip.center.dx);
       expect(
-        tester.getCenter(find.text('Glass')).dx,
+        (tester.getCenter(find.text('Glass v2')).dx +
+                tester.getCenter(find.text('Original')).dx) /
+            2,
         closeTo(strip.center.dx, .01),
       );
     },

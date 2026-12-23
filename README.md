@@ -31,13 +31,20 @@ Standalone Flutter app (Android & iOS) for the **Xiaomi Electric Scooter 4 Pro (
 
 Glass v2 has its own options in Settings. **Motor control** switches between a round handle and a taller bar with a [wide handle](docs/v2-wide.png). **Full-width Lock button** turns the unlocked latch into one large button that shrinks back into the handle as it locks. The sample latch in Settings never contacts the scooter. **Logo** offers a large rear or front wheel and can animate its letters. [Key settings](docs/v2-key.png) shows the saved scooter. **Replace key** opens its own screen: sign in with Xiaomi, then enter the scooter PIN. Manual entry is under **Other ways** there. Run `flutter test tool/icons.dart` to regenerate the app icon.
 
+**Instrument** is a faceplate of bead-blasted aluminium. The scooter is machined from metal, a needle shows the range, a round gauge shows the battery, and a mechanical counter shows the total distance. The end of the range scale is a round number just above a full charge. The pilot lamp warms as you slide, burns while the motor is unlocked and blinks while the scooter answers. The knob uncovers a signal-orange slot as it moves. It shares the handle, Lock button and logo options with Glass v2, and has one light look. Run `/usr/bin/python3 tool/instrument/bake.py` on a Mac to render its parts again.
+
+<p align="center">
+  <img src="docs/instrument-locked.png" alt="Instrument, locked" width="230">
+  <img src="docs/instrument-unlocked.png" alt="Instrument, unlocked" width="230">
+</p>
+
 The rest of this section describes the earlier themes where they differ.
 
 The arc behind the scooter shows the battery level. A bolt appears beside the percentage during charging. The mechanical counter below the range shows the odometer in kilometers, with tenths on the light wheel.
 
 **Range divider** in [Settings](docs/settings.png) adjusts the estimate in steps of 0.1. The preview shows the scooter’s estimate and the corrected distance. The default of **2.0** halves the estimate. Choose **1.0** for the original distance or **Reset** to return to 2.0. The odometer stays unchanged. Settings save automatically.
 
-**Appearance** offers Glass v2 by [night](docs/v2-unlocked.png) and [day](docs/v2-day.png), plus [Dark glass](docs/dashboard.png), [Light glass](docs/light.png) and [Original](docs/original.png) exactly as they were. Settings saved before 0.7.0 move from Dark or Light glass to the matching Glass v2 mode once. Later choices are kept. The separate **Glass controls** switch chooses the motor controls. Both glass themes use the same refracting handle, reflective panels and touch highlights. Controls give haptic feedback on supported phones.
+**Appearance** offers Glass v2 by [night](docs/v2-unlocked.png) and [day](docs/v2-day.png), [Instrument](docs/instrument-unlocked.png), plus [Dark glass](docs/dashboard.png), [Light glass](docs/light.png) and [Original](docs/original.png) exactly as they were. Settings saved before 0.7.0 move from Dark or Light glass to the matching Glass v2 mode once. Later choices are kept. The separate **Glass controls** switch chooses the motor controls. Both glass themes use the same refracting handle, reflective panels and touch highlights. Controls give haptic feedback on supported phones.
 
 Drag the lock handle at least 70% across and release to unlock. Tap **Lock motor** or **Reconnect** once. The glass controls show the same stage as the status card. The amber wave fills completely on success and drains on failure. A moving reflection on the handle indicates that unlocking is in progress. Locking finishes with a green ripple that leads into the unlock slider. Unlocking finishes with a blue ripple that leads into the lock button. Both resting lights are inside the glass and can be disabled separately in Appearance.
 
@@ -88,6 +95,7 @@ While the dashboard is open, ScooterKey checks the motor about every three secon
 - `lib/scooter.dart` — Backward-compatible secure vault, serialized live readings, session reuse, and parked-motor safety checks.
 - `lib/appearance.dart`, `lib/surfaces.dart` and `lib/settings.dart` — Themes, interactive surfaces and persistent controls.
 - `lib/glass.dart`, `lib/glass_motion.dart`, `lib/unlock_slider.dart` & `shaders/magnetic.frag` — Glass controls, spring motion, refraction, and progress animations.
+- `lib/instrument/`, `assets/instrument/` & `tool/instrument/` — Instrument: dials, pilot lamp, slide switch and the renderer of its metal parts.
 - `lib/glass2/` & `shaders/glass2_*.frag` — Glass v2: the relit scooter, slabs, motor latch, dashboard, theme picker and logo.
 - `tool/glass2/` — The path tracer and texture packer behind the glass scooter (`assets/glass2`).
 - `lib/main.dart` & `lib/art.dart` — Dashboard, instrument display, Xiaomi onboarding, scooter selector, advanced setup, demo mode, and custom vector artwork.

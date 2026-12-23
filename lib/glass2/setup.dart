@@ -8,6 +8,7 @@ import '../protocol.dart';
 import '../scooter.dart';
 import 'latch.dart';
 import 'look.dart';
+import '../instrument/parts.dart';
 import 'slab.dart';
 import 'stage.dart';
 
@@ -224,19 +225,28 @@ class _KeyCard extends StatelessWidget {
           constraints: const BoxConstraints(minHeight: 200),
           child: Stack(
             children: [
-              Positioned(
-                right: -2,
-                top: 2,
-                width: 166,
-                height: 166 * 480 / 390,
-                child: ExcludeSemantics(
-                  child: StagePicture(
-                    day: f.day,
-                    unlocked: unlocked,
-                    battery: d.data?.battery,
+              if (f.steel)
+                const Positioned(
+                  right: 0,
+                  bottom: 6,
+                  width: 200,
+                  height: 200 * 318 / 372,
+                  child: CustomPaint(painter: SteelScooter()),
+                )
+              else
+                Positioned(
+                  right: -2,
+                  top: 2,
+                  width: 166,
+                  height: 166 * 480 / 390,
+                  child: ExcludeSemantics(
+                    child: StagePicture(
+                      day: f.day,
+                      unlocked: unlocked,
+                      battery: d.data?.battery,
+                    ),
                   ),
                 ),
-              ),
               Padding(
                 padding: const EdgeInsets.fromLTRB(20, 20, 20, 18),
                 child: FractionallySizedBox(

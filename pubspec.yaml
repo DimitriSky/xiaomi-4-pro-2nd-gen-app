@@ -1,7 +1,7 @@
 name: scooter_key
 description: "Offline Bluetooth motor lock and telemetry for the Xiaomi 4 Pro (2nd Gen)."
 publish_to: 'none'
-version: 0.9.8+27
+version: 0.10.0+28
 
 environment:
   sdk: ^3.13.7
@@ -26,6 +26,7 @@ flutter:
   assets:
     - assets/sounds/
     - assets/glass2/
+    - assets/instrument/
   shaders:
     - shaders/magnetic.frag
     - shaders/glass2_stage.frag

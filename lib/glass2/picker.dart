@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import '../appearance.dart';
 import '../art.dart';
 import '../glass_motion.dart';
+import '../instrument/parts.dart';
 import 'latch.dart';
 import 'look.dart';
 import 'slab.dart';
@@ -26,16 +27,23 @@ class ThemeStrip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => LayoutBuilder(
-    builder: (context, box) => SingleChildScrollView(
-      scrollDirection: Axis.horizontal,
-      primary: false,
-      clipBehavior: Clip.none,
-      padding: inset,
-      child: SizedBox(
-        width: math.max(box.maxWidth - inset.horizontal, minWidth),
-        child: child,
-      ),
-    ),
+    builder: (context, box) {
+      // A strip wider than the settings column stays centred on a big screen.
+      final side = math.min(
+        inset.left,
+        math.max(20.0, (box.maxWidth - minWidth) / 2),
+      );
+      return SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        primary: false,
+        clipBehavior: Clip.none,
+        padding: inset.copyWith(left: side, right: side),
+        child: SizedBox(
+          width: math.max(box.maxWidth - 2 * side, minWidth),
+          child: child,
+        ),
+      );
+    },
   );
 }
 
@@ -54,9 +62,11 @@ class ThemePicker extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final f = context.finish;
-    final day = value.day;
+    // Instrument has one look. Like Original, it leads back to night.
+    final day = value.day && !value.steel;
     final options = [
       ('Glass v2', day ? Finish.day2 : Finish.night2),
+      ('Instrument', Finish.instrument),
       ('Glass', day ? Finish.light : Finish.dark),
       ('Original', Finish.original),
     ];
@@ -161,6 +171,33 @@ class _ThumbnailPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final rect = Offset.zero & size;
+    if (finish.steel) {
+      const SteelPlate().paint(canvas, size);
+      final w = size.width * .82, h = w * 318 / 372;
+      Machined.draw(
+        canvas,
+        'scooter',
+        Rect.fromLTWH(size.width * .08, size.height * .725 - h, w, h),
+      );
+      final slot = Rect.fromLTWH(
+        size.width * .10,
+        size.height * .77,
+        size.width * .80,
+        size.height * .155,
+      );
+      Machined.strip(canvas, 'slot84on', slot);
+      final knob = slot.height * .84;
+      Machined.draw(
+        canvas,
+        'knob',
+        Rect.fromCenter(
+          center: Offset(slot.right - slot.height / 2, slot.center.dy),
+          width: knob,
+          height: knob,
+        ),
+      );
+      return;
+    }
     canvas.drawRect(
       rect,
       Paint()
@@ -208,7 +245,9 @@ class Rocker extends StatelessWidget {
       position: value ? 1 : 0,
       builder: (pose) => CustomPaint(
         size: const Size(54, 32),
-        painter: _RockerPainter(f, pose, tint ?? Glow.of(false, f.day)),
+        painter: f.steel
+            ? SteelRocker(pose)
+            : _RockerPainter(f, pose, tint ?? Glow.of(false, f.day)),
       ),
     );
   }

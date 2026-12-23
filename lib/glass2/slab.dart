@@ -1,9 +1,11 @@
+import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 
 import '../appearance.dart';
 import '../glass_motion.dart';
+import '../instrument/parts.dart';
 import 'look.dart';
 
 /// A cast slab lit from outside. [lamp] is the light's position relative to
@@ -64,7 +66,7 @@ class _SlabState extends State<Slab> {
         ),
       ),
     );
-    if (!widget.frosted) return body;
+    if (!widget.frosted || finish.steel) return body;
     return Stack(
       children: [
         Positioned.fill(
@@ -110,7 +112,16 @@ class _SlabPainter extends CustomPainter {
       Radius.circular(radius.clamp(0, size.shortestSide / 2)),
     );
     final paint = Paint();
-    if (finish.day || raised) {
+    if (finish.steel) {
+      paintSteelSlab(
+        canvas,
+        size,
+        radius: radius,
+        raised: raised,
+        pose: pose,
+        alarm: tint == Glow.alarm,
+      );
+    } else if (finish.day || raised) {
       canvas.save();
       canvas.clipPath(
         Path()
@@ -129,7 +140,9 @@ class _SlabPainter extends CustomPainter {
       canvas.restore();
       paint.maskFilter = null;
     }
-    if (shader == null) {
+    if (finish.steel) {
+      // Already drawn in metal.
+    } else if (shader == null) {
       canvas.drawRRect(shape, paint..color = finish.surface);
     } else {
       shader!.floats([
@@ -150,11 +163,16 @@ class _SlabPainter extends CustomPainter {
     }
     if (selected) {
       canvas.drawRRect(
-        shape.deflate(.9),
+        finish.steel
+            ? RRect.fromRectAndRadius(
+                rect.deflate(.9),
+                Radius.circular(math.min(radius, 18)),
+              )
+            : shape.deflate(.9),
         Paint()
           ..style = PaintingStyle.stroke
           ..strokeWidth = 1.8
-          ..color = finish.accent,
+          ..color = finish.steel ? signal : finish.accent,
       );
     }
   }

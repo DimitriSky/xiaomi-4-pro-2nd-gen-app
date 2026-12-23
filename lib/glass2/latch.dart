@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 import '../appearance.dart';
 import '../feedback.dart';
 import '../glass_motion.dart';
+import '../instrument/parts.dart';
 import 'look.dart';
 
 /// The channel height. The wide latch has the proportions of the first glass
@@ -370,6 +371,12 @@ class LatchState extends State<Latch> with TickerProviderStateMixin {
       size.width / 2,
       spread,
     )!;
+    // Metal does not give. The knob stops at the ends of its slot.
+    final knob = ui.lerpDouble(
+      _inset + handle.width / 2 + travel * pose.position.clamp(0.0, 1.0),
+      size.width / 2,
+      spread,
+    )!;
     final fade = (_swap.value * 2 - 1).abs();
     final slid = _request == null ? _slide : 0.0;
     final left = (_request ?? widget.locked) != false;
@@ -396,7 +403,7 @@ class LatchState extends State<Latch> with TickerProviderStateMixin {
     return Stack(
       clipBehavior: Clip.none,
       children: [
-        if (flash > 0)
+        if (flash > 0 && !f.steel)
           Positioned.fill(
             left: -40,
             top: -40,
@@ -408,39 +415,61 @@ class LatchState extends State<Latch> with TickerProviderStateMixin {
           ),
         Positioned.fill(
           child: CustomPaint(
-            painter: _LatchPainter(
-              shader: _shader,
-              label: _label.image ?? Glass2.instance?.blank,
-              finish: f,
-              values: [
-                size.width,
-                size.height,
-                x,
-                size.height / 2 + 1.5 * press,
-                w,
-                h,
-                f.day ? 1 : 0,
-                ...rgb(flash > 0 ? flashColor : light.from),
-                ...rgb(light.hint),
-                flash > 0 ? math.max(trail, flash) : trail,
-                (_request ?? widget.locked) == true && slid == 0 ? 1 : 0,
-                light.glow,
-                widget.busy ? (pose.phase / (math.pi * 2.6)) % 1 : -1,
-                fade * (1 - spread) * (1 - .7 * slid),
-                pose.lamp.dx,
-                pose.lamp.dy,
-                pose.power,
-                flash,
-                0,
-                // The large Lock button counts as wide until it has shrunk.
-                wide ? 1 : spread,
-              ],
-            ),
+            painter: f.steel
+                ? SteelLatch(
+                    x: knob,
+                    width: ui.lerpDouble(
+                      handle.width,
+                      size.width - 2 * _inset,
+                      spread,
+                    )!,
+                    // Nothing is known to be on until the scooter says so.
+                    open: widget.locked == null || (searching && spread > 0)
+                        ? 0
+                        : spread > 0
+                        ? spread
+                        : pose.position * 14,
+                    label: _label.image,
+                    ink: fade * (1 - spread),
+                    flash: widget.locked == false ? flash : 0,
+                    phase: widget.busy
+                        ? (pose.phase / (math.pi * 2.6)) % 1
+                        : -1,
+                    press: press,
+                  )
+                : _LatchPainter(
+                    shader: _shader,
+                    label: _label.image ?? Glass2.instance?.blank,
+                    finish: f,
+                    values: [
+                      size.width,
+                      size.height,
+                      x,
+                      size.height / 2 + 1.5 * press,
+                      w,
+                      h,
+                      f.day ? 1 : 0,
+                      ...rgb(flash > 0 ? flashColor : light.from),
+                      ...rgb(light.hint),
+                      flash > 0 ? math.max(trail, flash) : trail,
+                      (_request ?? widget.locked) == true && slid == 0 ? 1 : 0,
+                      light.glow,
+                      widget.busy ? (pose.phase / (math.pi * 2.6)) % 1 : -1,
+                      fade * (1 - spread) * (1 - .7 * slid),
+                      pose.lamp.dx,
+                      pose.lamp.dy,
+                      pose.power,
+                      flash,
+                      0,
+                      // The large Lock button counts as wide until it has shrunk.
+                      wide ? 1 : spread,
+                    ],
+                  ),
           ),
         ),
         if (spread < 1)
           Positioned(
-            left: x - 13,
+            left: (f.steel ? knob : x) - 13,
             top: size.height / 2 - 14 + 1.5 * press,
             child: IgnorePointer(
               child: Opacity(
@@ -847,35 +876,50 @@ class _ChoiceState<T> extends State<Choice<T>> {
                   pose.fill;
               return CustomPaint(
                 size: size,
-                painter: _LatchPainter(
-                  shader: _shader,
-                  label: _label.image ?? Glass2.instance?.blank,
-                  finish: f,
-                  values: [
-                    size.width,
-                    size.height,
-                    pose.fill < .05
-                        ? -999
-                        : _inset + cell * (.5 + pose.position),
-                    size.height / 2,
-                    w * pose.fill,
-                    h,
-                    f.day ? 1 : 0,
-                    ...rgb(Glow.of(true, f.day)),
-                    ...rgb(Glow.of(true, f.day)),
-                    0,
-                    0,
-                    .25,
-                    -1,
-                    1,
-                    pose.lamp.dx,
-                    pose.lamp.dy,
-                    pose.power,
-                    0,
-                    1,
-                    1,
-                  ],
-                ),
+                painter: f.steel
+                    ? SteelChoice(
+                        x:
+                            _inset +
+                            1 +
+                            cell * (.5 + pose.position.clamp(0.0, n - 1.0)) -
+                            (pose.position / math.max(1, n - 1)).clamp(
+                                  0.0,
+                                  1.0,
+                                ) *
+                                2,
+                        width: cell - 2,
+                        shown: pose.fill,
+                        label: _label.image,
+                      )
+                    : _LatchPainter(
+                        shader: _shader,
+                        label: _label.image ?? Glass2.instance?.blank,
+                        finish: f,
+                        values: [
+                          size.width,
+                          size.height,
+                          pose.fill < .05
+                              ? -999
+                              : _inset + cell * (.5 + pose.position),
+                          size.height / 2,
+                          w * pose.fill,
+                          h,
+                          f.day ? 1 : 0,
+                          ...rgb(Glow.of(true, f.day)),
+                          ...rgb(Glow.of(true, f.day)),
+                          0,
+                          0,
+                          .25,
+                          -1,
+                          1,
+                          pose.lamp.dx,
+                          pose.lamp.dy,
+                          pose.power,
+                          0,
+                          1,
+                          1,
+                        ],
+                      ),
                 child: Row(
                   children: [
                     for (final (i, (_, text, _)) in widget.options.indexed)

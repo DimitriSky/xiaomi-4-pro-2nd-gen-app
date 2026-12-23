@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../appearance.dart';
 import '../brand.dart';
+import '../instrument/parts.dart' show signal;
 import 'look.dart';
 
 /// The Glass v2 mark: a scooter and a key in one line. The large wheel is the
@@ -15,8 +16,12 @@ class KeyLine extends CustomPainter {
     this.progress = 1,
     this.front = false,
     this.glow = true,
+    this.ink,
   });
   final bool day, front, glow;
+
+  /// Printed in one colour instead of glowing, except for the dot.
+  final Color? ink;
   final double progress;
 
   static Path line(bool front) => front
@@ -70,7 +75,7 @@ class KeyLine extends CustomPainter {
       ..style = PaintingStyle.stroke
       ..strokeCap = StrokeCap.round
       ..strokeJoin = StrokeJoin.round;
-    if (!day && glow) {
+    if (!day && glow && ink == null) {
       canvas.drawPath(
         drawn,
         stroke
@@ -83,16 +88,18 @@ class KeyLine extends CustomPainter {
       drawn,
       stroke
         ..strokeWidth = 8.5
-        ..color = Colors.white
+        ..color = ink ?? Colors.white
         ..maskFilter = null
-        ..shader = light,
+        ..shader = ink == null ? light : null,
     );
     if (progress > .55) {
       canvas.drawCircle(
         dot(front),
         9 * Curves.easeOutBack.transform(((progress - .55) / .45).clamp(0, 1)),
         Paint()
-          ..color = front
+          ..color = ink != null
+              ? signal
+              : front
               ? (day ? const Color(0xffdd3412) : const Color(0xffff4a24))
               : (day ? const Color(0xfff06a1a) : const Color(0xffffb072)),
       );
@@ -102,7 +109,10 @@ class KeyLine extends CustomPainter {
 
   @override
   bool shouldRepaint(KeyLine old) =>
-      old.day != day || old.progress != progress || old.front != front;
+      old.day != day ||
+      old.progress != progress ||
+      old.front != front ||
+      old.ink != ink;
 }
 
 /// Mark and wordmark. The mark draws itself while the letters arrive with one
@@ -174,6 +184,7 @@ class _KeyBrandState extends State<KeyBrand>
                 painter: KeyLine(
                   day: f.day,
                   front: widget.front,
+                  ink: f.steel ? f.text : null,
                   progress: Curves.easeInOutCubic.transform(
                     (t / .72).clamp(0, 1),
                   ),
