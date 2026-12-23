@@ -6,6 +6,9 @@ Standalone Flutter app (Android & iOS) for the **Xiaomi Electric Scooter 4 Pro (
   <img src="docs/unlock.gif" alt="Sliding to unlock: warm light travels through the glass scooter, then the wheels and headlamp switch on" width="230">
   <img src="docs/v2-day.png" alt="Glass v2 by day" width="230">
   <img src="docs/v2-welcome.png" alt="Welcome screen" width="230">
+  <img src="docs/instrument-unlocked.png" alt="Instrument theme" width="230">
+  <img src="docs/clay-locked.png" alt="Clay theme" width="230">
+  <img src="docs/pocket-locked.png" alt="Pocket theme" width="230">
 </p>
 
 > **Disclaimer:** ScooterKey is an independent open-source client and is not affiliated with or endorsed by Xiaomi. Keep Xiaomi Home available as a backup and always use a physical lock when parking.
