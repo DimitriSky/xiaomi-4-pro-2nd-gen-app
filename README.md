@@ -3,9 +3,9 @@
 Standalone Flutter app (Android & iOS) for the **Xiaomi Electric Scooter 4 Pro (2nd Gen)** (`xiaomi.scooter.t2336`, MiBeacon Product ID `0x403D`). Check verified motor lock status, battery percentage, estimated range, and odometer, and lock or unlock your parked scooter directly over Bluetooth Low Energy — 100% offline after a one-time setup.
 
 <p>
+  <img src="docs/unlock.gif" alt="Sliding to unlock: warm light travels through the glass scooter, then the wheels and headlamp switch on" width="230">
+  <img src="docs/v2-day.png" alt="Glass v2 by day" width="230">
   <img src="docs/v2-welcome.png" alt="Welcome screen" width="230">
-  <img src="docs/v2-locked.png" alt="Glass v2, locked" width="230">
-  <img src="docs/v2-unlocked.png" alt="Glass v2, unlocked" width="230">
 </p>
 
 > **Disclaimer:** ScooterKey is an independent open-source client and is not affiliated with or endorsed by Xiaomi. Keep Xiaomi Home available as a backup and always use a physical lock when parking.
@@ -29,6 +29,8 @@ Standalone Flutter app (Android & iOS) for the **Xiaomi Electric Scooter 4 Pro (
 
 **Glass v2** is the default theme. The scooter is one piece of clear glass with a light filament inside, and the filament is the battery gauge. It fills from the tail, along the deck and up the stem. Locked is cool moonlight. As the latch slides, warm light follows your finger from the tail toward the headlamp. The wheels, headlamp and beam switch on only after the scooter confirms the unlock. While charging, a pulse of light runs along the filament. At 15% or below it turns red. A tap on the locked latch never unlocks.
 
+Glass v2 has its own options in Settings. **Motor control** switches between a round handle and a taller bar with a [wide handle](docs/v2-wide.png). **Full-width Lock button** turns the unlocked latch into one large button that shrinks back into the handle as it locks. The sample latch in Settings never contacts the scooter. **Logo** offers a large rear or front wheel and can animate its letters. [Key settings](docs/v2-key.png) shows the saved scooter with the replacement form below it. Run `flutter test tool/icons.dart` to regenerate the app icon.
+
 The rest of this section describes the earlier themes where they differ.
 
 The arc behind the scooter shows the battery level. A bolt appears beside the percentage during charging. The mechanical counter below the range shows the odometer in kilometers, with tenths on the light wheel.
@@ -39,11 +41,11 @@ The arc behind the scooter shows the battery level. A bolt appears beside the pe
 
 Drag the lock handle at least 70% across and release to unlock. Tap **Lock motor** or **Reconnect** once. The glass controls show the same stage as the status card. The amber wave fills completely on success and drains on failure. A moving reflection on the handle indicates that unlocking is in progress. Locking finishes with a green ripple that leads into the unlock slider. Unlocking finishes with a blue ripple that leads into the lock button. Both resting lights are inside the glass and can be disabled separately in Appearance.
 
-[**Motor sounds**](docs/sounds.png) offers **Metal latch** (default) and **Deep clunk**. Preview each action using **Play lock** and **Play unlock** without sending a scooter command. Lock uses one solid impact and unlock uses two lighter clicks. In normal use the cues play only after the motor change is confirmed. The charge reminder keeps its own chime. Run `python3 tool/motor_sounds.py` to regenerate the four bundled sounds.
+[**Motor sounds**](docs/sounds.png) offers **Metal latch** (default), **Deep clunk**, **Glass chime** and **Soft magnet**. Choosing one plays it. Preview each action using **Play lock** and **Play unlock** without sending a scooter command. Lock uses one solid impact and unlock uses two lighter clicks. In normal use the cues play only after the motor change is confirmed. The charge reminder keeps its own chime. Run `python3 tool/motor_sounds.py` to regenerate the bundled sounds.
 
 **Switching apps** keeps the current Bluetooth session for five seconds. A quick return checks the motor quietly on the existing connection. A read-only reconnect in progress can continue after a quick return. A longer absence frees an idle connection unless Android charge monitoring is active. Returning to the dashboard then reconnects automatically. To start over, tap the circular **Reconnect** arrow next to the motor status. It closes the current Bluetooth session, scans for the saved scooter, verifies the key and reads the motor and battery again. Reconnecting sends no motor command. Opening **Key settings** leaves the session open. Back returns to the same place in Settings.
 
-While the dashboard is open, ScooterKey checks the motor about every three seconds and refreshes battery readings roughly every 15 seconds. A motor action takes priority after the current reading. The **Battery & charging** card shows voltage, current, power, battery health and cycle count. Turn off **Show battery details on dashboard** in [Settings](docs/settings.png) to hide the card on the dashboard. The live card remains available in Settings. A dash means the scooter did not provide a valid reading.
+While the dashboard is open, ScooterKey checks the motor about every three seconds and refreshes battery readings roughly every 15 seconds. A motor action takes priority after the current reading. The **Battery & charging** card shows voltage, current, power, battery health and cycle count. The card is hidden on the dashboard by default. Turn on **Show battery details on dashboard** in [Settings](docs/settings.png) to see it there. The live card remains available in Settings. A dash means the scooter did not provide a valid reading.
 
 **90% charge alert** is on by default. Open the dashboard near the charging scooter. At or above 90% while charging, ScooterKey shows a reminder to unplug. It does not control the charger.
 
@@ -73,7 +75,7 @@ While the dashboard is open, ScooterKey checks the motor about every three secon
 
 - **Local Hardware-Backed Vault:** Credentials and scooter identifiers are stored exclusively on-device via `flutter_secure_storage` (Android Keystore / iOS Keychain).
 - **Zero Secret Logging:** Tokens, cookies, BLE keys, PINs, and raw identifiers are redacted from `toString()` representations and never written to logs or analytics.
-- **Screen Protection:** `FLAG_SECURE` is enabled on Android to prevent task-switcher and screenshot leakage.
+- **Screenshots:** Allowed on every screen. The BLE key and PIN fields stay masked unless you tap **Show**.
 - **Scoped Permissions:** Android 12+ uses `BLUETOOTH_SCAN` (`neverForLocation`) and `BLUETOOTH_CONNECT` for Bluetooth. Android 13+ also requests notification access for charge alerts.
 
 ---

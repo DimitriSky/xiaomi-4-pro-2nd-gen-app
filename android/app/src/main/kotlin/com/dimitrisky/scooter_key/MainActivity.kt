@@ -12,12 +12,10 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
-import android.os.Bundle
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.service.quicksettings.TileService
-import android.view.WindowManager
 import android.widget.RemoteViews
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -35,11 +33,6 @@ internal fun Context.shortcut() = PendingIntent.getActivity(
 class MainActivity : FlutterActivity() {
     private var oauthChannel: MethodChannel? = null
     private var tactileFeedback: TactileFeedback? = null
-
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
-        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-    }
 
     override fun onDestroy() {
         stopService(Intent(this, ChargeMonitorService::class.java))

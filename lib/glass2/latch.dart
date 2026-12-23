@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 
@@ -9,7 +10,9 @@ import '../feedback.dart';
 import '../glass_motion.dart';
 import 'look.dart';
 
-const latchHeight = 84.0;
+/// The channel height. The wide latch has the proportions of the first glass
+/// theme: a taller bar with a handle that fills half of it.
+double latchHeight(bool wide) => wide ? 96 : 84;
 
 /// One lens for every motor action. It rests left when locked and right when
 /// unlocked. With no known state it widens into a single Reconnect button.
@@ -28,9 +31,18 @@ class Latch extends StatefulWidget {
     required this.onReconnect,
     this.lockLight = true,
     this.unlockLight = true,
+    this.wideHandle = false,
+    this.fillUnlocked = false,
+    this.preview = false,
   });
   final bool? locked;
   final bool busy, reading, succeeded, lockLight, unlockLight;
+
+  /// Handle shape, and whether an unlocked latch becomes one large button.
+  final bool wideHandle, fillUnlocked;
+
+  /// A practice latch in Settings. It is announced as such.
+  final bool preview;
   final String? stage;
   final ValueNotifier<double> drag;
   final VoidCallback onLock, onUnlock, onReconnect;
@@ -61,7 +73,14 @@ class LatchState extends State<Latch> with TickerProviderStateMixin {
   bool? _request; // the state asked for, until the scooter answers
   String _shown = '', _next = '';
 
-  bool get wide => widget.locked == null || (widget.reading && widget.busy);
+  /// No verified state to show: the lens covers the bar and offers Reconnect.
+  bool get searching =>
+      widget.locked == null || (widget.reading && widget.busy);
+
+  /// Unlocked, and the lens is one large Lock button until it is pressed.
+  bool get filled =>
+      widget.fillUnlocked && widget.locked == false && _request == null;
+  bool get open => searching || filled;
   bool get flashing => _flash.value < .62;
   double get glow => _flash.isAnimating ? 1 - _flash.value : 0;
 
@@ -103,9 +122,9 @@ class LatchState extends State<Latch> with TickerProviderStateMixin {
     if (!widget.busy) widget.drag.value = 0;
   }
 
-  void _start(DragStartDetails details, double lens, double height) {
-    if (widget.busy || wide) return;
-    if ((details.localPosition.dx - lens).abs() > height * .85) return;
+  void _start(DragStartDetails details, double lens, double reach) {
+    if (widget.busy || open) return;
+    if ((details.localPosition.dx - lens).abs() > reach) return;
     _origin = details.globalPosition.dx;
     _feedback.start();
   }
@@ -148,17 +167,16 @@ class LatchState extends State<Latch> with TickerProviderStateMixin {
 
   Future<void> _tap() async {
     if (widget.busy || _origin != null) return;
-    if (wide) {
-      MagneticSound.stage.play();
-      Pulse.tap.play();
+    if (searching) {
+      Tactile.click();
       return widget.onReconnect();
     }
     if (widget.locked == false) {
-      MagneticSound.stage.play();
-      Pulse.firm.play();
+      Tactile.click(Pulse.firm);
       return _lock();
     }
     // A tap must never unlock. Show the way instead.
+    MagneticSound.touch.play();
     Pulse.tap.play();
     if (_nudge) return;
     setState(() => _nudge = true);
@@ -188,38 +206,43 @@ class LatchState extends State<Latch> with TickerProviderStateMixin {
     final f = context.finish;
     final day = f.day;
     final still = MediaQuery.disableAnimationsOf(context);
+    final action = widget.busy
+        ? widget.stage ?? 'Please wait…'
+        : searching
+        ? 'Reconnect'
+        : widget.locked!
+        ? 'Unlock motor'
+        : 'Lock motor';
     return Semantics(
       button: true,
       enabled: !widget.busy,
-      label: widget.busy
-          ? widget.stage
-          : wide
-          ? 'Reconnect'
-          : widget.locked!
-          ? 'Unlock motor'
-          : 'Lock motor',
+      label: widget.preview ? 'Practice: $action' : action,
       onTap: widget.busy
           ? null
-          : wide
+          : searching
           ? widget.onReconnect
           : widget.locked!
           ? _unlock
           : _lock,
       excludeSemantics: true,
       child: SizedBox(
-        height: latchHeight,
+        height: latchHeight(widget.wideHandle),
         child: LayoutBuilder(
           builder: (context, box) {
-            final size = Size(box.maxWidth, latchHeight);
-            const height = latchHeight - 2 * _inset;
-            final travel = size.width - height - 2 * _inset;
+            final size = Size(box.maxWidth, latchHeight(widget.wideHandle));
+            final height = size.height - 2 * _inset;
+            final handle = Size(
+              widget.wideHandle ? (size.width - 2 * _inset) / 2 : height,
+              height,
+            );
+            final travel = size.width - handle.width - 2 * _inset;
             return AnimatedBuilder(
               animation: Listenable.merge([_flash, _swap]),
               builder: (context, _) {
                 _write(_text);
                 if (_swap.value > .5) _shown = _next;
                 final resting = (_request ?? widget.locked) != false;
-                final target = wide
+                final target = open
                     ? .5
                     : resting
                     ? (_nudge ? .10 : _slide)
@@ -229,14 +252,14 @@ class LatchState extends State<Latch> with TickerProviderStateMixin {
                     : _request == false;
                 final light = _LatchLight(
                   // Connecting is neutral. Warm light always means unlocking.
-                  from: Glow.of(wide || !toWarm, day),
-                  hint: Glow.of(wide || !toWarm, day),
-                  trail: wide
+                  from: Glow.of(searching || !toWarm, day),
+                  hint: Glow.of(searching || !toWarm, day),
+                  trail: searching
                       ? 0
                       : widget.busy
                       ? 1
                       : 0,
-                  glow: wide
+                  glow: searching
                       ? 0
                       : widget.busy
                       ? 1
@@ -253,10 +276,10 @@ class LatchState extends State<Latch> with TickerProviderStateMixin {
                   curve: Curves.easeOutCubic,
                   builder: (context, light, _) => GlassMotion(
                     position: target,
-                    fill: wide ? 1 : 0,
+                    fill: open ? 1 : 0,
                     scanning: widget.busy,
                     builder: (pose) =>
-                        _body(context, size, travel, height, pose, light),
+                        _body(context, size, travel, handle, pose, light),
                   ),
                 );
               },
@@ -271,40 +294,46 @@ class LatchState extends State<Latch> with TickerProviderStateMixin {
     BuildContext context,
     Size size,
     double travel,
-    double height,
+    Size handle,
     GlassPose pose,
     _LatchLight light,
   ) {
     final f = context.finish;
-    final open = pose.fill;
+    final spread = pose.fill;
+    final wide = widget.wideHandle;
     final speed = (pose.speed * .03).clamp(0.0, .18);
-    final press = pose.press * (wide ? .25 : 1);
+    final press = pose.press * (open ? .25 : 1);
     final squash = 1 + .05 * press - speed * .5;
     final w = ui.lerpDouble(
-      height * (1 + .05 * press + speed),
+      handle.width *
+          (wide ? 1 + .018 * press + speed * .45 : 1 + .05 * press + speed),
       size.width - 2 * _inset,
-      open,
+      spread,
     )!;
-    final h = height * squash;
+    final h = handle.height * squash;
     final x = ui.lerpDouble(
-      _inset + height / 2 + travel * pose.position,
+      _inset + handle.width / 2 + travel * pose.position,
       size.width / 2,
-      open,
+      spread,
     )!;
     final rest = widget.locked != false;
     final fade = (_swap.value * 2 - 1).abs();
     final slid = _request == null ? _slide : 0.0;
-    _label.layout(
-      size,
-      wide ? '' : _shown,
-      Rect.fromLTRB(
-        (_request ?? widget.locked) != false ? height + 16 : 22,
-        0,
-        size.width - ((_request ?? widget.locked) != false ? 22 : height + 16),
-        size.height,
-      ),
-      MediaQuery.textScalerOf(context),
-    );
+    final left = (_request ?? widget.locked) != false;
+    final near = handle.width + (wide ? 12.0 : 16.0), far = wide ? 16.0 : 22.0;
+    _label.layout(size, [
+      if (!open)
+        (
+          text: _shown,
+          icon: null,
+          area: Rect.fromLTRB(
+            left ? near : far,
+            0,
+            size.width - (left ? far : near),
+            size.height,
+          ),
+        ),
+    ], MediaQuery.textScalerOf(context));
     // While a slide is in progress the channel fills behind the lens.
     final trail = math.max(light.trail, slid == 0 ? 0.0 : pose.position);
     final flash = _flash.isAnimating
@@ -344,22 +373,24 @@ class LatchState extends State<Latch> with TickerProviderStateMixin {
                 (_request ?? widget.locked) == true && slid == 0 ? 1 : 0,
                 light.glow,
                 widget.busy ? (pose.phase / (math.pi * 2.6)) % 1 : -1,
-                fade * (1 - open) * (1 - .7 * slid),
+                fade * (1 - spread) * (1 - .7 * slid),
                 pose.lamp.dx,
                 pose.lamp.dy,
                 pose.power,
                 flash,
+                0,
+                0,
               ],
             ),
           ),
         ),
-        if (open < 1)
+        if (spread < 1)
           Positioned(
             left: x - 13,
             top: size.height / 2 - 14 + 1.5 * press,
             child: IgnorePointer(
               child: Opacity(
-                opacity: 1 - open,
+                opacity: 1 - spread,
                 child: CustomPaint(
                   size: const Size(26, 28),
                   painter: Padlock(pose.position.clamp(0, 1), f.text),
@@ -367,25 +398,36 @@ class LatchState extends State<Latch> with TickerProviderStateMixin {
               ),
             ),
           ),
-        if (open > .5)
+        if (spread > .5)
           Positioned.fill(
             left: 28,
             right: 28,
             child: IgnorePointer(
               child: Opacity(
-                opacity: (open * 2 - 1).clamp(0, 1),
+                opacity: (spread * 2 - 1).clamp(0, 1),
                 child: Center(
                   child: FittedBox(
                     fit: BoxFit.scaleDown,
                     child: Row(
                       children: [
-                        Icon(Icons.bluetooth_rounded, size: 21, color: f.text),
-                        const SizedBox(width: 9),
-                        Text(
-                          widget.busy
-                              ? widget.stage ?? 'Connecting…'
-                              : 'Reconnect',
-                          style: mona(17, weight: 600, color: f.text),
+                        if (searching)
+                          Icon(Icons.bluetooth_rounded, size: 21, color: f.text)
+                        else
+                          CustomPaint(
+                            size: const Size(24, 26),
+                            painter: Padlock(1, f.text),
+                          ),
+                        SizedBox(width: searching ? 9 : 13),
+                        Opacity(
+                          opacity: searching ? 1 : fade,
+                          child: Text(
+                            searching
+                                ? widget.busy
+                                      ? widget.stage ?? 'Connecting…'
+                                      : 'Reconnect'
+                                : _shown,
+                            style: mona(17, weight: 600, color: f.text),
+                          ),
                         ),
                       ],
                     ),
@@ -401,12 +443,12 @@ class LatchState extends State<Latch> with TickerProviderStateMixin {
               behavior: HitTestBehavior.opaque,
               dragStartBehavior: DragStartBehavior.down,
               onTap: widget.busy ? null : _tap,
-              onHorizontalDragStart: widget.busy || wide
+              onHorizontalDragStart: widget.busy || open
                   ? null
                   : (e) => _start(
                       e,
-                      _inset + height / 2 + (rest ? 0 : travel),
-                      height,
+                      _inset + handle.width / 2 + (rest ? 0 : travel),
+                      handle.width / 2 + 26,
                     ),
               onHorizontalDragUpdate: (e) => _move(e, travel),
               onHorizontalDragEnd: (_) => _end(),
@@ -563,33 +605,29 @@ class Padlock extends CustomPainter {
   bool shouldRepaint(Padlock old) => old.open != open || old.color != color;
 }
 
-/// The label as a texture, so the lens can bend the real letters.
+typedef Engraving = ({String text, IconData? icon, Rect area});
+
+/// Labels as a texture, so the lens can bend the real letters.
 class Inscription {
   ui.Image? image;
-  Object? _key;
+  List<Object>? _key;
 
-  void layout(Size size, String text, Rect area, TextScaler scaler) {
-    final key = (size, text, area, scaler);
-    if (_key == key || Glass2.instance == null) return;
+  void layout(
+    Size size,
+    List<Engraving> marks,
+    TextScaler scaler, {
+    double fontSize = 17,
+  }) {
+    final key = [size, scaler, fontSize, ...marks];
+    if (listEquals(_key, key) || Glass2.instance == null) return;
     _key = key;
     image?.dispose();
     const density = 3.0;
     final recorder = ui.PictureRecorder();
     final canvas = Canvas(recorder)..scale(density);
-    final mark = TextPainter(
-      textDirection: TextDirection.ltr,
-      textScaler: scaler,
-      maxLines: 1,
-      text: TextSpan(
-        text: text,
-        style: mona(17, weight: 560, color: Colors.white),
-      ),
-    )..layout();
-    final scale = math.min(1.0, area.width / math.max(1, mark.width));
-    canvas.translate(area.center.dx, area.center.dy);
-    canvas.scale(scale);
-    mark.paint(canvas, Offset(-mark.width / 2, -mark.height / 2));
-    mark.dispose();
+    for (final mark in marks) {
+      _engrave(canvas, mark, scaler, fontSize);
+    }
     final picture = recorder.endRecording();
     image = picture.toImageSync(
       (size.width * density).ceil(),
@@ -598,5 +636,193 @@ class Inscription {
     picture.dispose();
   }
 
+  void _engrave(
+    Canvas canvas,
+    Engraving mark,
+    TextScaler scaler,
+    double fontSize,
+  ) {
+    TextPainter painter(String text, TextStyle style) => TextPainter(
+      textDirection: TextDirection.ltr,
+      textScaler: scaler,
+      maxLines: 1,
+      text: TextSpan(text: text, style: style),
+    )..layout();
+    final word = painter(
+      mark.text,
+      mona(fontSize, weight: 560, color: Colors.white),
+    );
+    final icon = mark.icon == null
+        ? null
+        : painter(
+            String.fromCharCode(mark.icon!.codePoint),
+            TextStyle(
+              fontFamily: mark.icon!.fontFamily,
+              package: mark.icon!.fontPackage,
+              fontSize: fontSize * 1.2,
+              color: Colors.white,
+            ),
+          );
+    final lead = icon == null ? 0.0 : icon.width + fontSize * .5;
+    final width = lead + word.width;
+    canvas.save();
+    canvas.translate(mark.area.center.dx, mark.area.center.dy);
+    canvas.scale(math.min(1.0, mark.area.width / math.max(1, width)));
+    icon?.paint(canvas, Offset(-width / 2, -icon.height / 2));
+    word.paint(canvas, Offset(lead - width / 2, -word.height / 2));
+    canvas.restore();
+    word.dispose();
+    icon?.dispose();
+  }
+
   void dispose() => image?.dispose();
+}
+
+/// One of a few, in the material of the latch. The lens slides over ribbed
+/// glass and reads the option beneath it. Drag it or tap an option.
+class Choice<T> extends StatefulWidget {
+  const Choice({
+    super.key,
+    required this.options,
+    required this.value,
+    required this.onChanged,
+    this.height = 58,
+  });
+  final List<(T, String, IconData?)> options;
+  final T? value;
+  final ValueChanged<T> onChanged;
+  final double height;
+
+  @override
+  State<Choice<T>> createState() => _ChoiceState<T>();
+}
+
+class _ChoiceState<T> extends State<Choice<T>> {
+  static const _inset = 4.0;
+  final _shader = Glass2.instance?.latch.fragmentShader();
+  final _label = Inscription();
+  double? _held; // lens position while a finger moves it
+
+  int get _index => widget.options.indexWhere((o) => o.$1 == widget.value);
+
+  @override
+  void dispose() {
+    _label.dispose();
+    _shader?.dispose();
+    super.dispose();
+  }
+
+  void _choose(int index) {
+    if (index != _index) widget.onChanged(widget.options[index].$1);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final f = context.finish;
+    final n = widget.options.length;
+    return LayoutBuilder(
+      builder: (context, box) {
+        final size = Size(box.maxWidth, widget.height);
+        final cell = (size.width - 2 * _inset) / n;
+        _label.layout(
+          size,
+          [
+            for (final (i, (_, text, icon)) in widget.options.indexed)
+              (
+                text: text,
+                icon: icon,
+                area: Rect.fromLTWH(
+                  _inset + cell * i + 21,
+                  0,
+                  cell - 42,
+                  size.height,
+                ),
+              ),
+          ],
+          MediaQuery.textScalerOf(context).clamp(maxScaleFactor: 1.5),
+          fontSize: 15,
+        );
+        return GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          excludeFromSemantics: true,
+          onTapUp: (e) =>
+              _choose(((e.localPosition.dx - _inset) ~/ cell).clamp(0, n - 1)),
+          onHorizontalDragUpdate: _index < 0
+              ? null
+              : (e) => setState(
+                  () => _held = ((_held ?? _index) + e.delta.dx / cell).clamp(
+                    0,
+                    n - 1,
+                  ),
+                ),
+          onHorizontalDragEnd: (_) {
+            final at = _held?.round();
+            setState(() => _held = null);
+            if (at != null) _choose(at);
+          },
+          onHorizontalDragCancel: () => setState(() => _held = null),
+          child: GlassMotion(
+            position: _held ?? _index.toDouble().clamp(0, n - 1),
+            // With nothing chosen yet, the lens stays out of the way.
+            fill: _index < 0 ? 0 : 1,
+            builder: (pose) {
+              final speed = (pose.speed * .02).clamp(0.0, .09);
+              final w = cell * (1 + .02 * pose.press + speed);
+              final h =
+                  (size.height - 2 * _inset) *
+                  (1 + .05 * pose.press - speed) *
+                  pose.fill;
+              return CustomPaint(
+                size: size,
+                painter: _LatchPainter(
+                  shader: _shader,
+                  label: _label.image ?? Glass2.instance?.blank,
+                  finish: f,
+                  values: [
+                    size.width,
+                    size.height,
+                    pose.fill < .05
+                        ? -999
+                        : _inset + cell * (.5 + pose.position),
+                    size.height / 2,
+                    w * pose.fill,
+                    h,
+                    f.day ? 1 : 0,
+                    ...rgb(Glow.of(true, f.day)),
+                    ...rgb(Glow.of(true, f.day)),
+                    0,
+                    0,
+                    .25,
+                    -1,
+                    1,
+                    pose.lamp.dx,
+                    pose.lamp.dy,
+                    pose.power,
+                    0,
+                    .6,
+                    1,
+                  ],
+                ),
+                child: Row(
+                  children: [
+                    for (final (i, (_, text, _)) in widget.options.indexed)
+                      Expanded(
+                        child: Semantics(
+                          button: true,
+                          inMutuallyExclusiveGroup: true,
+                          selected: i == _index,
+                          label: text,
+                          onTap: () => _choose(i),
+                          child: SizedBox(height: size.height),
+                        ),
+                      ),
+                  ],
+                ),
+              );
+            },
+          ),
+        );
+      },
+    );
+  }
 }

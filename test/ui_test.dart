@@ -18,7 +18,8 @@ import 'package:scooter_key/xiaomi_auth.dart';
 import 'session_test.dart' show FakeRadio, MemoryVault, Peripheral;
 
 /// These tests describe the first glass theme. See glass2_test for Glass v2.
-MemoryVault classic() => MemoryVault()..settings = '{"finish":"dark","look":2}';
+MemoryVault classic() =>
+    MemoryVault()..settings = '{"finish":"dark","look":3,"showBattery":true}';
 
 class FakeXiaomiDriver implements XiaomiSignInDriver {
   FakeXiaomiDriver({

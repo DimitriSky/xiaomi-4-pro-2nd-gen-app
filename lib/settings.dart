@@ -10,6 +10,7 @@ import 'glass_motion.dart';
 import 'glass2/picker.dart';
 import 'glass2/dashboard.dart';
 import 'glass2/look.dart';
+import 'glass2/options.dart';
 import 'readings.dart';
 import 'scooter.dart';
 import 'surfaces.dart';
@@ -36,25 +37,39 @@ class _DashboardSettingsState extends State<DashboardSettings> {
       alerts = initial.alerts,
       lockLight = initial.lockLight,
       unlockLight = initial.unlockLight,
-      showBattery = initial.showBattery;
+      showBattery = initial.showBattery,
+      wideLatch = initial.wideLatch,
+      fillUnlocked = initial.fillUnlocked,
+      frontWheelLogo = initial.frontWheelLogo,
+      logoMotion = initial.logoMotion;
   int revision = 0;
 
-  Future<void> change(VoidCallback edit) async {
+  /// Applies and saves an edit. [sound] replaces the click when the control
+  /// has a sound of its own.
+  Future<void> change(
+    VoidCallback edit, {
+    MagneticSound? Function()? sound,
+  }) async {
     Pulse.tick.play();
     setState(edit);
+    (sound?.call() ?? MagneticSound.stage).play();
     final current = ++revision;
     final messenger = ScaffoldMessenger.of(context);
     try {
       await widget.dashboard.savePreferences(
         Preferences(
           finish: finish,
-          motorSound: sound,
+          motorSound: this.sound,
           divider: divider,
           glass: glass,
           alerts: alerts,
           showBattery: showBattery,
           lockLight: lockLight,
           unlockLight: unlockLight,
+          wideLatch: wideLatch,
+          fillUnlocked: fillUnlocked,
+          frontWheelLogo: frontWheelLogo,
+          logoMotion: logoMotion,
         ),
       );
     } catch (_) {
@@ -234,22 +249,48 @@ class _DashboardSettingsState extends State<DashboardSettings> {
                       ? SurfacePanel(child: Metrics(d.stats))
                       : BatteryDetails(d.stats),
                 ),
+                if (v2) ...[
+                  section('Motor control'),
+                  LatchOptions(
+                    dashboard: d,
+                    wide: wideLatch,
+                    fill: fillUnlocked,
+                    onWide: (v) => change(() => wideLatch = v),
+                    toggle: toggle(
+                      'Full-width Lock button',
+                      fillUnlocked,
+                      (v) => fillUnlocked = v,
+                      hint: 'Fills the bar while unlocked, then shrinks into the handle as it locks.',
+                    ),
+                  ),
+                  section('Logo'),
+                  LogoOptions(
+                    front: frontWheelLogo,
+                    motion: logoMotion,
+                    onFront: (v) => change(() => frontWheelLogo = v),
+                    toggle: toggle(
+                      'Animated letters',
+                      logoMotion,
+                      (v) => logoMotion = v,
+                    ),
+                  ),
+                ],
                 section('Motor sounds'),
                 group([
-                  for (final option in MotorSound.values)
-                    ListTile(
-                      contentPadding: EdgeInsets.zero,
-                      leading: Icon(
-                        option == sound
-                            ? Icons.radio_button_checked_rounded
-                            : Icons.radio_button_off_rounded,
-                        color: option == sound
-                            ? context.finish.accent
-                            : context.finish.secondary,
-                      ),
-                      title: Text(option.label),
-                      selected: option == sound,
-                      onTap: () => change(() => sound = option),
+                  // Two columns. Choosing a sound plays it.
+                  for (var row = 0; row < MotorSound.values.length / 2; row++)
+                    Row(
+                      children: [
+                        for (final column in [0, 1])
+                          Expanded(
+                            child: _SoundOption(
+                              option: MotorSound.values[row + column * 2],
+                              value: sound,
+                              onChanged: (v) =>
+                                  change(() => sound = v, sound: () => v.lock),
+                            ),
+                          ),
+                      ],
                     ),
                   Divider(height: 1, color: context.finish.rule),
                   Row(
@@ -304,6 +345,51 @@ class _DashboardSettingsState extends State<DashboardSettings> {
                 ],
               ],
             ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _SoundOption extends StatelessWidget {
+  const _SoundOption({
+    required this.option,
+    required this.value,
+    required this.onChanged,
+  });
+  final MotorSound option, value;
+  final ValueChanged<MotorSound> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final f = context.finish;
+    final chosen = option == value;
+    return Semantics(
+      inMutuallyExclusiveGroup: true,
+      checked: chosen,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(16),
+        onTap: () => onChanged(option),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 56),
+          child: Row(
+            children: [
+              Icon(
+                chosen
+                    ? Icons.radio_button_checked_rounded
+                    : Icons.radio_button_off_rounded,
+                color: chosen ? f.accent : f.secondary,
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  option.label,
+                  style: Theme.of(context).textTheme.bodyLarge
+                      ?.copyWith(color: chosen ? f.accent : f.text),
+                ),
+              ),
+            ],
           ),
         ),
       ),

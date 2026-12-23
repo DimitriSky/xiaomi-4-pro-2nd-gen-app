@@ -89,11 +89,11 @@ internal class TactileFeedback(private val activity: Activity) : MethodChannel.M
         )
     }
 
-    private val lockPcm by lazy { motorPcm("lock") }
-    private val unlockPcm by lazy { motorPcm("unlock") }
-
-    private val deepLockPcm by lazy { motorPcm("deep_lock") }
-    private val deepUnlockPcm by lazy { motorPcm("deep_unlock") }
+    private val motorCues = setOf(
+        "lock", "unlock", "deep_lock", "deep_unlock",
+        "chime_lock", "chime_unlock", "magnet_lock", "magnet_unlock",
+    )
+    private val motorCache = HashMap<String, ShortArray>()
 
     // The bundled cues are canonical PCM16 mono WAVs from tool/motor_sounds.py.
     private fun motorPcm(name: String): ShortArray {
@@ -147,10 +147,8 @@ internal class TactileFeedback(private val activity: Activity) : MethodChannel.M
                 "snap" -> snapPcm
                 "land" -> landPcm
                 "win" -> winPcm
-                "deep_lock" -> runCatching { deepLockPcm }.getOrNull() ?: return@execute
-                "deep_unlock" -> runCatching { deepUnlockPcm }.getOrNull() ?: return@execute
-                "lock" -> runCatching { lockPcm }.getOrNull() ?: return@execute
-                "unlock" -> runCatching { unlockPcm }.getOrNull() ?: return@execute
+                in motorCues -> runCatching { motorCache.getOrPut(kind) { motorPcm(kind) } }
+                    .getOrNull() ?: return@execute
                 else -> stagePcm
             }
             playPcm(pcm)

@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../appearance.dart';
 import '../art.dart';
 import '../glass_motion.dart';
+import 'latch.dart';
 import 'look.dart';
 import 'slab.dart';
 import 'stage.dart';
@@ -74,35 +75,13 @@ class ThemePicker extends StatelessWidget {
           ],
         ),
         const SizedBox(height: 10),
-        Row(
-          children: [
-            for (final (i, (name, icon, option)) in [
-              ('Night', Icons.nightlight_round, Finish.night2),
-              ('Day', Icons.wb_sunny_rounded, Finish.day2),
-            ].indexed) ...[
-              if (i > 0) const SizedBox(width: 10),
-              Expanded(
-                child: Slab(
-                  radius: 24,
-                  raised: true,
-                  selected: option == value,
-                  child: SizedBox(
-                    height: 48,
-                    width: double.infinity,
-                    child: TextButton.icon(
-                      onPressed: () => onChanged(option),
-                      icon: Icon(icon, size: 18),
-                      label: Text(name),
-                      style: TextButton.styleFrom(
-                        foregroundColor: option == value ? f.text : f.secondary,
-                        overlayColor: Colors.transparent,
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ],
+        Choice(
+          options: const [
+            (Finish.night2, 'Night', Icons.nightlight_round),
+            (Finish.day2, 'Day', Icons.wb_sunny_rounded),
           ],
+          value: value,
+          onChanged: onChanged,
         ),
       ],
     );

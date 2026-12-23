@@ -243,6 +243,66 @@ class _StagePainter extends CustomPainter {
       old.battery != battery;
 }
 
+/// The scooter at rest, for cards. Nothing animates.
+class StagePicture extends StatefulWidget {
+  const StagePicture({
+    super.key,
+    required this.day,
+    required this.unlocked,
+    this.battery,
+  });
+  final bool day, unlocked;
+  final int? battery;
+  @override
+  State<StagePicture> createState() => _StagePictureState();
+}
+
+class _StagePictureState extends State<StagePicture> {
+  final _shader = Glass2.instance?.stage.fragmentShader();
+
+  @override
+  void dispose() {
+    _shader?.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => RepaintBoundary(
+    child: CustomPaint(
+      size: Size.infinite,
+      painter: _PicturePainter(widget, _shader),
+    ),
+  );
+}
+
+class _PicturePainter extends CustomPainter {
+  const _PicturePainter(this.look, this.shader);
+  final StagePicture look;
+  final ui.FragmentShader? shader;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (shader == null) return;
+    paintStage(
+      canvas,
+      size,
+      shader!,
+      day: look.day,
+      fill: (look.battery ?? 100) / 100,
+      ignite: look.unlocked ? 1.18 : 0,
+      power: look.unlocked ? 1 : 0,
+      danger: (look.battery ?? 100) <= 15 ? 1 : 0,
+      feather: true,
+    );
+  }
+
+  @override
+  bool shouldRepaint(_PicturePainter old) =>
+      old.look.day != look.day ||
+      old.look.unlocked != look.unlocked ||
+      old.look.battery != look.battery;
+}
+
 /// Number wheels under a lens. The clear wheel at the end counts tenths.
 class Drums extends StatelessWidget {
   const Drums(this.km, {super.key});

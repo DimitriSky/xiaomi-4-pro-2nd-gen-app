@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -9,6 +10,7 @@ import 'package:scooter_key/appearance.dart';
 import 'package:scooter_key/feedback.dart';
 import 'package:scooter_key/glass.dart';
 import 'package:scooter_key/glass2/latch.dart';
+import 'package:scooter_key/glass2/mark.dart';
 import 'package:scooter_key/glass2/stage.dart';
 import 'package:scooter_key/main.dart';
 import 'package:scooter_key/scooter.dart';
@@ -137,6 +139,21 @@ void main() {
     }
   });
 
+  test('battery details start off and stay as chosen', () {
+    bool read(String s) => Preferences.decode(s).showBattery;
+    expect(const Preferences().showBattery, isFalse);
+    expect(read('{}'), isFalse);
+    expect(read('{"look":2,"showBattery":true}'), isFalse);
+    for (final on in [true, false]) {
+      expect(read(Preferences(showBattery: on).encode()), on);
+    }
+    // The theme saved by the previous version is not touched.
+    expect(
+      Preferences.decode('{"look":2,"finish":"dark"}').finish,
+      Finish.dark,
+    );
+  });
+
   testWidgets('slide unlocks, a tap never does, one tap locks', (tester) async {
     await open(tester, settings: night);
     await demo(tester);
@@ -195,9 +212,12 @@ void main() {
     Future<void> choose(String name, Finish finish) async {
       await tester.tap(find.byTooltip('Settings'));
       await tester.pumpAndSettle();
-      await tester.ensureVisible(find.text(name));
+      final option = name == 'Day'
+          ? find.bySemanticsLabel(name)
+          : find.text(name);
+      await tester.ensureVisible(option);
       await tester.pumpAndSettle();
-      await tester.tap(find.text(name));
+      await tester.tap(option);
       await tester.pumpAndSettle();
       expect(d.preferences.finish, finish);
       expect(tester.takeException(), isNull);
@@ -392,7 +412,7 @@ void main() {
       await tap(find.byTooltip('Settings'));
       await tap(find.byTooltip('Increase divider'));
       expect(d.preferences.divider, 2.1);
-      await tap(find.text('Day'));
+      await tap(find.bySemanticsLabel('Day'));
       await tap(find.text('Light on Lock'));
       await tap(find.text('Light on Unlock'));
       expect(find.text('Glass controls'), findsNothing);
@@ -403,6 +423,285 @@ void main() {
       expect(d.preferences.motorSound, MotorSound.metal);
     },
   );
+
+  testWidgets('every settings control clicks, and sounds sit in two columns', (
+    tester,
+  ) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    final sounds = <String>[];
+    final messenger = tester.binding.defaultBinaryMessenger;
+    const feedback = MethodChannel('scooter/feedback');
+    messenger.setMockMethodCallHandler(feedback, (call) async {
+      if (call.method == 'sound') {
+        sounds.add((call.arguments as Map)['kind'] as String);
+      }
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(feedback, null));
+    await open(tester, settings: night);
+    await demo(tester);
+    await tester.tap(find.byTooltip('Settings'));
+    await tester.pumpAndSettle();
+    Future<void> tap(Finder target, String sound) async {
+      if (target.evaluate().isEmpty) {
+        await tester.scrollUntilVisible(
+          target,
+          160,
+          scrollable: find.byType(Scrollable).first,
+        );
+      }
+      await tester.ensureVisible(target);
+      await tester.pumpAndSettle();
+      sounds.clear();
+      await tester.tap(target);
+      await tester.pumpAndSettle();
+      expect(sounds, [sound], reason: target.toString());
+    }
+
+    await tap(find.byTooltip('Increase divider'), 'stage');
+    await tap(find.byTooltip('Decrease divider'), 'stage');
+    await tap(find.byTooltip('Increase divider'), 'stage');
+    await tap(find.text('Reset'), 'stage');
+    await tap(find.bySemanticsLabel('Day'), 'stage');
+    await tap(find.bySemanticsLabel('Night'), 'stage');
+    await tap(find.text('Light on Lock'), 'stage');
+    await tap(find.bySemanticsLabel('Wide handle'), 'stage');
+    await tap(find.text('Full-width Lock button'), 'stage');
+    await shoot(tester, 'v2-night-options');
+    await tap(find.bySemanticsLabel('Big front wheel'), 'stage');
+    await tap(find.text('Animated letters'), 'stage');
+    await tap(find.text('Glass chime'), 'chime_lock');
+    await tap(find.text('Play unlock'), 'chime_unlock');
+    await tap(find.text('Soft magnet'), 'magnet_lock');
+    await tap(find.text('Play lock'), 'magnet_lock');
+    await tap(find.text('90% charge alert'), 'stage');
+    await tester.ensureVisible(find.text('Motor sounds'));
+    await tester.pumpAndSettle();
+    await shoot(tester, 'v2-night-sounds');
+    final metal = tester.getRect(find.text('Metal latch'));
+    final chime = tester.getRect(find.text('Glass chime'));
+    final deep = tester.getRect(find.text('Deep clunk'));
+    expect(chime.top, metal.top);
+    expect(chime.left, greaterThan(metal.right));
+    expect(deep.left, metal.left);
+
+    final saved = Preferences.decode(d.preferences.encode());
+    expect(saved.wideLatch, isTrue);
+    expect(saved.fillUnlocked, isTrue);
+    expect(saved.frontWheelLogo, isTrue);
+    expect(saved.logoMotion, isFalse);
+    expect(saved.motorSound, MotorSound.magnet);
+    const defaults = Preferences();
+    expect(defaults.wideLatch || defaults.fillUnlocked, isFalse);
+    expect(defaults.logoMotion, isTrue);
+    debugDefaultTargetPlatformOverride = null;
+  });
+
+  for (final (name, wide, fill, height) in [
+    ('wide', true, false, 96.0),
+    ('fill', false, true, 84.0),
+    ('wide-fill', true, true, 96.0),
+  ]) {
+    testWidgets('latch variant $name', (tester) async {
+      await open(
+        tester,
+        settings:
+            '{"finish":"night2","look":2,"wideLatch":$wide,"fillUnlocked":$fill,"frontWheelLogo":$wide}',
+      );
+      await demo(tester);
+      final bar = tester.getRect(latch());
+      expect(bar.height, height);
+      expect(bar.bottom, 832 - 16 - 14);
+      await shoot(tester, 'v2-$name-locked');
+      final handle = wide ? (bar.width - 12) / 2 : height - 12;
+      final travel = bar.width - 12 - handle;
+      // The whole handle can be grabbed, not only its middle.
+      final grip = Offset(bar.left + handle * .85, bar.center.dy);
+      final short = await tester.startGesture(grip);
+      await short.moveBy(Offset(travel * .5, 0));
+      await tester.pump(const Duration(milliseconds: 60));
+      await tester.pump(const Duration(milliseconds: 60));
+      await shoot(tester, 'v2-$name-slide');
+      await short.up();
+      await tester.pumpAndSettle();
+      expect(d.data!.locked, isTrue);
+      await tester.tapAt(bar.center);
+      await tester.pumpAndSettle();
+      expect(d.data!.locked, isTrue);
+
+      await tester.dragFrom(grip, Offset(travel * .8, 0));
+      await tester.pumpAndSettle();
+      expect(d.data!.locked, isFalse);
+      expect(find.text('Lock motor'), fill ? findsOneWidget : findsNothing);
+      await shoot(tester, 'v2-$name-unlocked');
+
+      // Swiping the large button does nothing. One tap locks.
+      if (fill) {
+        await tester.dragFrom(bar.center, Offset(-travel, 0));
+        await tester.pumpAndSettle();
+        expect(d.data!.locked, isFalse);
+      }
+      await tester.tapAt(Offset(bar.left + 40, bar.center.dy));
+      await tester.pump();
+      for (var i = 0; i < 5; i++) {
+        await tester.pump(const Duration(milliseconds: 24));
+      }
+      await shoot(tester, 'v2-$name-locking');
+      await tester.pumpAndSettle();
+      expect(d.data!.locked, isTrue);
+      expect(find.text('Lock motor'), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  testWidgets('the sample latch never reaches the scooter', (tester) async {
+    await open(tester, settings: night);
+    await demo(tester);
+    await tester.tap(find.byTooltip('Settings'));
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(
+      find.textContaining('Try it here'),
+      160,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.ensureVisible(latch());
+    await tester.pumpAndSettle();
+    final bar = tester.getRect(latch());
+    await shoot(tester, 'v2-night-control');
+    expect(label(tester), contains('Practice: Unlock motor'));
+    await tester.dragFrom(
+      Offset(bar.left + 42, bar.center.dy),
+      Offset(bar.width, 0),
+    );
+    await tester.pumpAndSettle();
+    expect(label(tester), contains('Practice: Lock motor'));
+    expect(d.data!.locked, isTrue);
+  });
+
+  testWidgets('pictures of both logos', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(420, 260);
+    addTearDown(tester.view.reset);
+    Widget sheet() => RepaintBoundary(
+      key: frame,
+      child: MaterialApp(
+        debugShowCheckedModeBanner: false,
+        home: Material(
+          child: Column(
+            children: [
+              for (final finish in [Finish.night2, Finish.day2])
+                Expanded(
+                  child: Appearance(
+                    finish,
+                    child: ColoredBox(
+                      color: finish.base,
+                      child: Row(
+                        children: [
+                          for (final front in [false, true])
+                            Expanded(
+                              child: Center(
+                                child: KeyBrand(replay: 0, front: front),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+    await tester.pumpWidget(sheet());
+    await tester.pump(const Duration(milliseconds: 620));
+    await shoot(tester, 'v2-logos-moving');
+    await tester.pumpAndSettle();
+    await shoot(tester, 'v2-logos');
+  });
+
+  testWidgets('letters animate unless switched off', (tester) async {
+    int letters() => find
+        .descendant(of: find.byType(KeyBrand), matching: find.byType(Text))
+        .evaluate()
+        .length;
+    for (final motion in [true, false]) {
+      final dash = Dashboard(
+        vault: MemoryVault()
+          ..settings = '{"finish":"night2","look":2,"logoMotion":$motion}',
+      );
+      await dash.start();
+      await tester.pumpWidget(ScooterApp(dash, key: ValueKey(motion)));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(letters(), motion ? greaterThan(5) : 1);
+      await tester.pumpAndSettle();
+      expect(letters(), 1);
+    }
+  });
+
+  testWidgets('key settings for a saved scooter', (tester) async {
+    final radio = FakeRadio();
+    radio.peripheral.locked = true;
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(384, 832);
+    tester.view.viewPadding = const FakeViewPadding(top: 34, bottom: 16);
+    tester.view.padding = tester.view.viewPadding;
+    addTearDown(tester.view.reset);
+    final vault = MemoryVault()
+      ..settings = night
+      ..saved = Profile(
+        'local-test-1234',
+        fixtureOwner,
+        mac: 'AA:BB:CC:00:11:22',
+        name: 'Test scooter',
+      );
+    d = Dashboard(vault: vault, radio: radio);
+    await tester.pumpWidget(RepaintBoundary(key: frame, child: ScooterApp(d)));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Settings'));
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(
+      find.text('Key settings'),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Key settings'));
+    await tester.pumpAndSettle();
+    expect(find.text('Test scooter'), findsOneWidget);
+    expect(find.text('••:••:••:00:11:22'), findsOneWidget);
+    // The saved key was passcode protected, so its PIN field is open.
+    expect(find.text('Scooter PIN'), findsOneWidget);
+    await shoot(tester, 'v2-night-key');
+    await tester.tap(find.bySemanticsLabel('No passcode'));
+    await tester.pumpAndSettle();
+    expect(find.text('Scooter PIN'), findsNothing);
+    await tester.enterText(find.byType(TextField).first, 'ab cd');
+    await tester.pumpAndSettle();
+    expect(find.text('4 of 64'), findsOneWidget);
+    await tester.ensureVisible(find.text('Verify & connect'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Verify & connect'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Check your 64-character'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.text('Forget scooter'),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pumpAndSettle();
+    await shoot(tester, 'v2-night-key-2');
+    await tester.tap(find.text('Forget scooter'));
+    await tester.pumpAndSettle();
+    expect(find.text('Forget scooter?'), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(vault.saved, isNotNull);
+    expect(radio.peripheral.writes, 0);
+    expect(tester.takeException(), isNull);
+    await d.release();
+  });
 
   testWidgets('setup screens use the v2 material', (tester) async {
     await open(tester, settings: night);
@@ -424,7 +723,12 @@ void main() {
     ('tablet', const Size(820, 1180), 1.0),
   ]) {
     testWidgets('Glass v2 fits $name', (tester) async {
-      await open(tester, settings: night, size: size, scale: scale);
+      await open(
+        tester,
+        settings: '{"finish":"night2","look":3,"showBattery":true}',
+        size: size,
+        scale: scale,
+      );
       expect(tester.takeException(), isNull);
       await shoot(tester, 'v2-fit-$name-welcome');
       await demo(tester);

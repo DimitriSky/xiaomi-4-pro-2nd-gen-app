@@ -14,6 +14,8 @@ import 'bluetooth.dart';
 import 'feedback.dart';
 import 'glass.dart';
 import 'glass2/dashboard.dart';
+import 'glass2/latch.dart' show Choice;
+import 'glass2/setup.dart';
 import 'settings.dart';
 import 'protocol.dart';
 import 'scooter.dart';
@@ -974,7 +976,7 @@ class _XiaomiSignInScreenState extends State<XiaomiSignInScreen> {
                         child: InkWell(
                           borderRadius: BorderRadius.circular(18),
                           onTap: () => setState(() {
-                            Pulse.tick.play();
+                            Tactile.click(Pulse.tick);
                             _selectedIndex = i;
                             _explicitFormat = _scooters[i].keyFormat;
                             _pinController.clear();
@@ -1064,26 +1066,39 @@ class _XiaomiSignInScreenState extends State<XiaomiSignInScreen> {
                         ),
                       ),
                       const SizedBox(height: 8),
-                      SegmentedButton<KeyFormat>(
-                        emptySelectionAllowed: true,
-                        segments: const [
-                          ButtonSegment(
-                            value: KeyFormat.plain,
-                            label: Text('Off (type 0)'),
-                            icon: Icon(Icons.lock_open_rounded),
-                          ),
-                          ButtonSegment(
-                            value: KeyFormat.pinEncrypted,
-                            label: Text('On (type 1)'),
-                            icon: Icon(Icons.pin_outlined),
-                          ),
-                        ],
-                        selected: {?_explicitFormat},
-                        onSelectionChanged: (s) => setState(() {
-                          Pulse.tick.play();
-                          _explicitFormat = s.isEmpty ? null : s.first;
-                        }),
-                      ),
+                      if (context.finish.v2)
+                        Choice(
+                          options: const [
+                            (KeyFormat.plain, 'Off', Icons.lock_open_rounded),
+                            (KeyFormat.pinEncrypted, 'On', Icons.pin_outlined),
+                          ],
+                          value: _explicitFormat,
+                          onChanged: (v) => setState(() {
+                            Tactile.click(Pulse.tick);
+                            _explicitFormat = v;
+                          }),
+                        )
+                      else
+                        SegmentedButton<KeyFormat>(
+                          emptySelectionAllowed: true,
+                          segments: const [
+                            ButtonSegment(
+                              value: KeyFormat.plain,
+                              label: Text('Off (type 0)'),
+                              icon: Icon(Icons.lock_open_rounded),
+                            ),
+                            ButtonSegment(
+                              value: KeyFormat.pinEncrypted,
+                              label: Text('On (type 1)'),
+                              icon: Icon(Icons.pin_outlined),
+                            ),
+                          ],
+                          selected: {?_explicitFormat},
+                          onSelectionChanged: (s) => setState(() {
+                            Tactile.click(Pulse.tick);
+                            _explicitFormat = s.isEmpty ? null : s.first;
+                          }),
+                        ),
                     ],
                     if (needsPin) ...[
                       const SizedBox(height: 12),
@@ -1219,9 +1234,111 @@ class _SetupState extends State<Setup> {
     super.dispose();
   }
 
+  Future<void> _openGuide() async {
+    const guide =
+        'https://github.com/mehesbalazs/xiaomi-scooter-4-pro-2/blob/main/docs/getting-the-key.md';
+    try {
+      if (await launchUrl(
+        Uri.parse(guide),
+        mode: LaunchMode.externalApplication,
+      )) {
+        return;
+      }
+    } catch (_) {
+      /* Offer a clipboard fallback */
+    }
+    await Clipboard.setData(const ClipboardData(text: guide));
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Setup guide link copied. Paste it in your browser.'),
+        ),
+      );
+    }
+  }
+
+  void _connect() {
+    final cleanKey = key.text.replaceAll(RegExp(r'\s'), '');
+    final rawMac = mac.text.trim();
+    final parsedMac = rawMac.isEmpty ? null : normalizeMac(rawMac);
+    if (rawMac.isNotEmpty && parsedMac == null) {
+      setState(() {
+        errorMessage = 'Enter a valid Bluetooth MAC (AA:BB:CC:DD:EE:FF) or leave it empty.';
+      });
+      return;
+    }
+    final owner = format == KeyFormat.plain
+        ? OwnerKey.plain(cleanKey)
+        : OwnerKey.pinProtected(cleanKey, pin.text.trim());
+    if (!owner.valid) {
+      setState(() {
+        errorMessage = format == KeyFormat.plain
+            ? 'Check your 64-character hexadecimal BLE key.'
+            : 'Check your 64-character hexadecimal key and numeric scooter PIN.';
+      });
+      return;
+    }
+    Navigator.pop<SetupRequest>(context, (
+      key: owner,
+      mac: parsedMac,
+      name: widget.dashboard.scooterName,
+    ));
+  }
+
+  Future<void> _forget() async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Forget scooter?'),
+        content: const Text(
+          'This erases the saved key from this phone. It does not unlock the scooter. Make sure you can still unlock it in Xiaomi Home.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: Tactile.button(() => Navigator.pop(ctx)),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            onPressed: Tactile.button(() => Navigator.pop(ctx, true)),
+            child: const Text('Forget'),
+          ),
+        ],
+      ),
+    );
+    if (ok == true && mounted) {
+      await widget.dashboard.forget();
+      if (mounted) Navigator.pop(context);
+    }
+  }
+
+  void _setFormat(KeyFormat value) => setState(() {
+    Tactile.click(Pulse.tick);
+    format = value;
+    errorMessage = null;
+    if (format == KeyFormat.plain) pin.clear();
+  });
+
   @override
   Widget build(BuildContext context) {
     final d = widget.dashboard;
+    if (context.finish.v2) {
+      return AppScaffold(
+        title: d.paired ? 'Key settings' : 'Advanced setup',
+        body: KeySetup(
+          dashboard: d,
+          format: format,
+          keyField: key,
+          pin: pin,
+          mac: mac,
+          error: errorMessage,
+          onFormat: _setFormat,
+          onGuide: _openGuide,
+          onConnect: _connect,
+          onForget: _forget,
+          onPermissions: openAppSettings,
+        ),
+      );
+    }
     return AppScaffold(
       title: d.paired ? 'Key settings' : 'Advanced setup',
       body: SafeArea(
@@ -1272,31 +1389,7 @@ class _SetupState extends State<Setup> {
                     ),
                   ),
                   TextButton.icon(
-                    onPressed: () async {
-                      Pulse.tap.play();
-                      const guide =
-                          'https://github.com/mehesbalazs/xiaomi-scooter-4-pro-2/blob/main/docs/getting-the-key.md';
-                      try {
-                        if (await launchUrl(
-                          Uri.parse(guide),
-                          mode: LaunchMode.externalApplication,
-                        )) {
-                          return;
-                        }
-                      } catch (_) {
-                        /* Offer a clipboard fallback */
-                      }
-                      await Clipboard.setData(const ClipboardData(text: guide));
-                      if (context.mounted) {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(
-                            content: Text(
-                              'Setup guide link copied. Paste it in your browser.',
-                            ),
-                          ),
-                        );
-                      }
-                    },
+                    onPressed: Tactile.button(_openGuide),
                     icon: const Icon(Icons.open_in_new_rounded, size: 18),
                     label: const Text('How to get my BLE key'),
                   ),
@@ -1315,12 +1408,7 @@ class _SetupState extends State<Setup> {
                       ),
                     ],
                     selected: {format},
-                    onSelectionChanged: (s) => setState(() {
-                      Pulse.tick.play();
-                      format = s.first;
-                      errorMessage = null;
-                      if (format == KeyFormat.plain) pin.clear();
-                    }),
+                    onSelectionChanged: (s) => _setFormat(s.first),
                   ),
                   const SizedBox(height: 12),
                   TextField(
@@ -1393,35 +1481,7 @@ class _SetupState extends State<Setup> {
                   SurfaceAction(
                     icon: Icons.bluetooth_searching,
                     label: 'Verify & connect',
-                    onPressed: Tactile.button(() {
-                      final cleanKey = key.text.replaceAll(RegExp(r'\s'), '');
-                      final rawMac = mac.text.trim();
-                      final parsedMac = rawMac.isEmpty
-                          ? null
-                          : normalizeMac(rawMac);
-                      if (rawMac.isNotEmpty && parsedMac == null) {
-                        setState(() {
-                          errorMessage = 'Enter a valid Bluetooth MAC (AA:BB:CC:DD:EE:FF) or leave it empty.';
-                        });
-                        return;
-                      }
-                      final owner = format == KeyFormat.plain
-                          ? OwnerKey.plain(cleanKey)
-                          : OwnerKey.pinProtected(cleanKey, pin.text.trim());
-                      if (!owner.valid) {
-                        setState(() {
-                          errorMessage = format == KeyFormat.plain
-                              ? 'Check your 64-character hexadecimal BLE key.'
-                              : 'Check your 64-character hexadecimal key and numeric scooter PIN.';
-                        });
-                        return;
-                      }
-                      Navigator.pop<SetupRequest>(context, (
-                        key: owner,
-                        mac: parsedMac,
-                        name: d.scooterName,
-                      ));
-                    }),
+                    onPressed: Tactile.button(_connect),
                   ),
                   TextButton(
                     onPressed: Tactile.button(openAppSettings),
@@ -1429,36 +1489,7 @@ class _SetupState extends State<Setup> {
                   ),
                   if (d.paired)
                     TextButton(
-                      onPressed: () async {
-                        Pulse.tap.play();
-                        final ok = await showDialog<bool>(
-                          context: context,
-                          builder: (ctx) => AlertDialog(
-                            title: const Text('Forget scooter?'),
-                            content: const Text(
-                              'This erases the saved key from this phone. It does not unlock the scooter. Make sure you can still unlock it in Xiaomi Home.',
-                            ),
-                            actions: [
-                              TextButton(
-                                onPressed: Tactile.button(
-                                  () => Navigator.pop(ctx),
-                                ),
-                                child: const Text('Cancel'),
-                              ),
-                              TextButton(
-                                onPressed: Tactile.button(
-                                  () => Navigator.pop(ctx, true),
-                                ),
-                                child: const Text('Forget'),
-                              ),
-                            ],
-                          ),
-                        );
-                        if (ok == true && context.mounted) {
-                          await d.forget();
-                          if (context.mounted) Navigator.pop(context);
-                        }
-                      },
+                      onPressed: Tactile.button(_forget),
                       child: Text(
                         'Forget scooter',
                         style: TextStyle(color: context.finish.danger),

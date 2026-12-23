@@ -56,7 +56,13 @@ class _Glass2DashboardState extends State<Glass2Dashboard> {
               maxScaleFactor: 1.25,
               child: Row(
                 children: [
-                  Expanded(child: KeyBrand(replay: widget.replay)),
+                  Expanded(
+                    child: KeyBrand(
+                      replay: widget.replay,
+                      front: d.preferences.frontWheelLogo,
+                      motion: d.preferences.logoMotion,
+                    ),
+                  ),
                   if (d.demo)
                     TextButton(
                       onPressed: Tactile.button(d.preview),
@@ -98,7 +104,7 @@ class _Glass2DashboardState extends State<Glass2Dashboard> {
           child: LayoutBuilder(
             builder: (context, box) {
               final reserved = connected
-                  ? latchHeight + bottom + 14
+                  ? latchHeight(d.preferences.wideLatch) + bottom + 14
                   : inset + 12;
               final available = math.max(0.0, box.maxHeight - reserved);
               return Stack(
@@ -160,6 +166,8 @@ class _Glass2DashboardState extends State<Glass2Dashboard> {
             drag: _drag,
             lockLight: d.preferences.lockLight,
             unlockLight: d.preferences.unlockLight,
+            wideHandle: d.preferences.wideLatch,
+            fillUnlocked: d.preferences.fillUnlocked,
             onLock: () => d.run(desired: true),
             onUnlock: () => d.run(desired: false),
             onReconnect: d.reconnect,

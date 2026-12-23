@@ -105,15 +105,22 @@ class Preferences {
   final Finish finish;
   final MotorSound motorSound;
   final bool glass, alerts, showBattery, lockLight, unlockLight;
+
+  /// Glass v2 only: handle shape, the full-width Lock button and the logo.
+  final bool wideLatch, fillUnlocked, frontWheelLogo, logoMotion;
   const Preferences({
     this.divider = 2,
     this.finish = Finish.night2,
     this.motorSound = MotorSound.metal,
     this.glass = true,
     this.alerts = true,
-    this.showBattery = true,
+    this.showBattery = false,
     this.lockLight = true,
     this.unlockLight = true,
+    this.wideLatch = false,
+    this.fillUnlocked = false,
+    this.frontWheelLogo = false,
+    this.logoMotion = true,
   });
 
   factory Preferences.decode(String raw) {
@@ -128,17 +135,25 @@ class Preferences {
       divider: divisor != null && divisor.isFinite && divisor > 0 ? divisor : 2,
       glass: map['glass'] != false,
       alerts: map['alerts'] != false,
-      showBattery: map['showBattery'] != false,
+      // Before version 3 this was on by default, so a saved "on" was rarely a
+      // choice. It starts off once and is kept from then on.
+      showBattery: _version(map) >= 3 && map['showBattery'] == true,
       lockLight: map['lockLight'] != false,
       unlockLight: map['unlockLight'] != false,
+      wideLatch: map['wideLatch'] == true,
+      fillUnlocked: map['fillUnlocked'] == true,
+      frontWheelLogo: map['frontWheelLogo'] == true,
+      logoMotion: map['logoMotion'] != false,
     );
   }
+
+  static num _version(Map map) => map['look'] is num ? map['look'] as num : 1;
 
   // Settings saved before Glass v2 move to its matching mode once. Any theme
   // chosen since then, and Original at any time, is kept as it is.
   static Finish _finish(Map map) {
     final saved = Finish.values.asNameMap()[map['finish']];
-    if (map['look'] == 2) return saved ?? Finish.night2;
+    if (_version(map) >= 2) return saved ?? Finish.night2;
     return switch (saved) {
       Finish.original => Finish.original,
       Finish.light => Finish.day2,
@@ -147,7 +162,7 @@ class Preferences {
   }
 
   String encode() => jsonEncode({
-    'look': 2,
+    'look': 3,
     'divider': divider,
     'finish': finish.name,
     'motorSound': motorSound.name,
@@ -156,6 +171,10 @@ class Preferences {
     'showBattery': showBattery,
     'lockLight': lockLight,
     'unlockLight': unlockLight,
+    'wideLatch': wideLatch,
+    'fillUnlocked': fillUnlocked,
+    'frontWheelLogo': frontWheelLogo,
+    'logoMotion': logoMotion,
   });
 }
 

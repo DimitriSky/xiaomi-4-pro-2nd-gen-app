@@ -28,7 +28,11 @@ enum MagneticSound {
   lock('lock'),
   unlock('unlock'),
   deepLock('deep_lock'),
-  deepUnlock('deep_unlock');
+  deepUnlock('deep_unlock'),
+  chimeLock('chime_lock'),
+  chimeUnlock('chime_unlock'),
+  magnetLock('magnet_lock'),
+  magnetUnlock('magnet_unlock');
 
   const MagneticSound(this.wireName);
   final String wireName;
@@ -38,7 +42,9 @@ enum MagneticSound {
 
 enum MotorSound {
   metal('Metal latch', MagneticSound.lock, MagneticSound.unlock),
-  deep('Deep clunk', MagneticSound.deepLock, MagneticSound.deepUnlock);
+  deep('Deep clunk', MagneticSound.deepLock, MagneticSound.deepUnlock),
+  chime('Glass chime', MagneticSound.chimeLock, MagneticSound.chimeUnlock),
+  magnet('Soft magnet', MagneticSound.magnetLock, MagneticSound.magnetUnlock);
 
   const MotorSound(this.label, this.lock, this.unlock);
   final String label;
@@ -72,6 +78,12 @@ class Tactile {
   }
 
   static void tick(int step) => playSound('tick', step: step.clamp(0, 20));
+
+  /// Click and tap for controls that report a value instead of a press.
+  static void click([Pulse pulse = Pulse.tap]) {
+    MagneticSound.stage.play();
+    pulse.play();
+  }
 
   /// Wraps a button callback with a crisp magnetic click sound and haptic tap.
   static VoidCallback? button(

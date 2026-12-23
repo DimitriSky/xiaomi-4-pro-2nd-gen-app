@@ -59,7 +59,8 @@ class TestNotifications extends ChargeNotifications {
 
 /// Motor and charging flows on the first glass theme. The same flows run on
 /// Glass v2 in glass2_test.
-MemoryVault classic() => MemoryVault()..settings = '{"finish":"dark","look":2}';
+MemoryVault classic() =>
+    MemoryVault()..settings = '{"finish":"dark","look":3,"showBattery":true}';
 
 void main() {
   test('reject invalid fields and preserve signed charging measurements', () {
@@ -322,7 +323,8 @@ void main() {
       final radio = FakeRadio();
       final n = TestNotifications();
       final vault = classic()
-        ..settings = '{"alerts":false,"finish":"dark","look":2}';
+        ..settings =
+            '{"alerts":false,"finish":"dark","look":3,"showBattery":true}';
       final d = Dashboard(radio: radio, notifications: n, vault: vault)
         ..select = (_) async => null;
       await d.start();
@@ -545,7 +547,8 @@ void main() {
         messenger.setMockMethodCallHandler(SystemChannels.platform, null);
       });
       final vault = classic()
-        ..settings = '{"divider":1.25,"finish":"dark","look":2}';
+        ..settings =
+            '{"divider":1.25,"finish":"dark","look":3,"showBattery":true}';
       final d = Dashboard(vault: vault);
       await tester.pumpWidget(ScooterApp(d));
       await tester.pumpAndSettle();
@@ -581,7 +584,14 @@ void main() {
       await tap(find.text('Deep clunk'));
       await tap(find.text('Play lock'));
       await tap(find.text('Play unlock'));
-      expect(sounds, ['lock', 'unlock', 'deep_lock', 'deep_unlock']);
+      // Choosing a sound plays it once, in place of the click.
+      expect(sounds, [
+        'lock',
+        'unlock',
+        'deep_lock',
+        'deep_lock',
+        'deep_unlock',
+      ]);
       expect(d.data, isNull);
       await tap(find.byType(BackButton));
       final saved = await vault.preferences();

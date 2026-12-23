@@ -15,8 +15,8 @@ class ScooterBrand extends StatefulWidget {
 
 class _ScooterBrandState extends State<ScooterBrand>
     with SingleTickerProviderStateMixin {
-  final motions = _LogoBag();
-  late _LogoMotion motion = motions.next();
+  final motions = LogoBag();
+  late LogoMotion motion = motions.next();
   late final intro = AnimationController(
     vsync: this,
     duration: const Duration(milliseconds: 1350),
@@ -45,15 +45,16 @@ class _ScooterBrandState extends State<ScooterBrand>
   );
 }
 
-enum _LogoMotion { stride, ripple, vault, gather, flip }
+/// Shared by the original and the Glass v2 wordmark.
+enum LogoMotion { stride, ripple, vault, gather, flip }
 
-class _LogoBag {
-  final _remaining = <_LogoMotion>[];
-  _LogoMotion? _last;
+class LogoBag {
+  final _remaining = <LogoMotion>[];
+  LogoMotion? _last;
 
-  _LogoMotion next() {
+  LogoMotion next() {
     if (_remaining.isEmpty) {
-      _remaining.addAll(_LogoMotion.values);
+      _remaining.addAll(LogoMotion.values);
       _remaining.shuffle();
       if (_remaining.last == _last) {
         _remaining.insert(0, _remaining.removeLast());
@@ -66,7 +67,7 @@ class _LogoBag {
 class _Mark extends StatelessWidget {
   const _Mark(this.intro, this.motion, this.finish);
   final Finish finish;
-  final _LogoMotion motion;
+  final LogoMotion motion;
 
   static const name = 'ScooterKey';
   TextStyle get style => TextStyle(
@@ -103,33 +104,14 @@ class _Mark extends StatelessWidget {
       Transform(
         transform: Matrix4.skewX(-.12),
         alignment: Alignment.center,
-        child: progress == 1
-            ? word
-            : Stack(
-                clipBehavior: Clip.none,
-                children: [
-                  // Reserve the final, kerned wordmark's exact bounds and accessible label.
-                  Opacity(
-                    opacity: 0,
-                    alwaysIncludeSemantics: true,
-                    child: word,
-                  ),
-                  Positioned.fill(
-                    child: ExcludeSemantics(
-                      child: FittedBox(
-                        fit: BoxFit.fill,
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            for (var i = 0; i < name.length; i++)
-                              letter(i, progress),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
+        child: LogoLetters(
+          name,
+          progress: progress,
+          motion: motion,
+          style: style,
+          accent: finish.accent,
+          child: word,
+        ),
       ),
     ],
   );
@@ -138,14 +120,60 @@ class _Mark extends StatelessWidget {
     final t = (progress / .52).clamp(0.0, 1.0);
     final arc = math.sin(t * math.pi);
     return switch (motion) {
-      _LogoMotion.stride => Matrix4.identity(),
-      _LogoMotion.ripple => Matrix4.translationValues(0, -8 * arc, 0),
-      _LogoMotion.vault => Matrix4.rotationZ(-.5 * arc),
-      _LogoMotion.gather =>
+      LogoMotion.stride => Matrix4.identity(),
+      LogoMotion.ripple => Matrix4.translationValues(0, -8 * arc, 0),
+      LogoMotion.vault => Matrix4.rotationZ(-.5 * arc),
+      LogoMotion.gather =>
         Matrix4.identity()..scaleByDouble(1 + .25 * arc, 1 - .18 * arc, 1, 1),
-      _LogoMotion.flip => Matrix4.rotationY((1 - t) * math.pi / 2),
+      LogoMotion.flip => Matrix4.rotationY((1 - t) * math.pi / 2),
     };
   }
+}
+
+/// Letters that jump, fold or gather into place. The final word reserves its
+/// own bounds, so nothing around it moves.
+class LogoLetters extends StatelessWidget {
+  const LogoLetters(
+    this.name, {
+    super.key,
+    required this.progress,
+    required this.motion,
+    required this.style,
+    required this.accent,
+    required this.child,
+  });
+  final String name;
+  final double progress;
+  final LogoMotion motion;
+  final TextStyle style;
+  final Color accent;
+
+  /// The finished word in the same style.
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => progress == 1
+      ? child
+      : Stack(
+          clipBehavior: Clip.none,
+          children: [
+            // Reserve the final, kerned wordmark's exact bounds and accessible label.
+            Opacity(opacity: 0, alwaysIncludeSemantics: true, child: child),
+            Positioned.fill(
+              child: ExcludeSemantics(
+                child: FittedBox(
+                  fit: BoxFit.fill,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      for (var i = 0; i < name.length; i++) letter(i, progress),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ],
+        );
 
   Widget letter(int index, double progress) {
     // Scale the original seven-letter stagger to ScooterKey's ten letters.
@@ -153,18 +181,18 @@ class _Mark extends StatelessWidget {
     final lastPair = index >= name.length - 2;
     final side = index.isEven ? 1.0 : -1.0;
     final start = switch (motion) {
-      _LogoMotion.stride => .14 + slot * .064 + (lastPair ? .076 : 0),
-      _LogoMotion.ripple => .08 + slot * .074,
-      _LogoMotion.vault => .08 + (6 - slot) * .07,
-      _LogoMotion.gather => .10 + (slot - 3).abs() * .13,
-      _LogoMotion.flip => .12 + slot * .075,
+      LogoMotion.stride => .14 + slot * .064 + (lastPair ? .076 : 0),
+      LogoMotion.ripple => .08 + slot * .074,
+      LogoMotion.vault => .08 + (6 - slot) * .07,
+      LogoMotion.gather => .10 + (slot - 3).abs() * .13,
+      LogoMotion.flip => .12 + slot * .075,
     };
     final t = ((progress - start) / .40).clamp(0.0, 1.0);
     final travel = 1 - Curves.easeOutCubic.transform(t);
     final arc = math.sin(t * math.pi);
     final landing = Curves.easeOutBack.transform(t);
     final (offset, angle, scale) = switch (motion) {
-      _LogoMotion.stride => (
+      LogoMotion.stride => (
         Offset(
           (lastPair ? 54 : 36) * travel,
           travel * 13 - (lastPair ? 24 : 15) * arc * (1 - t),
@@ -172,28 +200,28 @@ class _Mark extends StatelessWidget {
         (lastPair ? .55 : .24) * travel,
         .64 + .36 * landing,
       ),
-      _LogoMotion.ripple => (
+      LogoMotion.ripple => (
         Offset(0, 22 * travel - 10 * arc),
         -.18 * arc,
         .7 + .3 * landing,
       ),
-      _LogoMotion.vault => (
+      LogoMotion.vault => (
         Offset(-26 * travel, -28 * travel + 6 * arc),
         -.7 * travel,
         1.0,
       ),
-      _LogoMotion.gather => (
+      LogoMotion.gather => (
         Offset((3 - slot) * 14 * travel, side * 12 * travel),
         side * .36 * travel,
         landing,
       ),
-      _LogoMotion.flip => (Offset(0, side * 8 * travel), 0.0, 1.0),
+      LogoMotion.flip => (Offset(0, side * 8 * travel), 0.0, 1.0),
     };
     return Transform.translate(
       offset: offset,
       child: Transform(
         alignment: Alignment.center,
-        transform: motion == _LogoMotion.flip
+        transform: motion == LogoMotion.flip
             ? Matrix4.rotationY(side * (1 - landing) * math.pi / 2)
             : Matrix4.rotationZ(angle),
         child: Transform.scale(
@@ -205,8 +233,8 @@ class _Mark extends StatelessWidget {
               name[index],
               style: style.copyWith(
                 color: Color.lerp(
-                  finish.accent,
-                  finish.text,
+                  accent,
+                  style.color,
                   Curves.easeInOut.transform(t),
                 )!,
               ),
