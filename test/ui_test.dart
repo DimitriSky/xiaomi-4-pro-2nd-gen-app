@@ -466,10 +466,27 @@ void main() {
       await tester.tap(find.text('Continue in browser'));
       await tester.pumpAndSettle();
 
-      // Both compatible scooters are listed; first is type 0 (no PIN field).
+      // Pushed onto a dedicated Compatible scooters screen without browser sign-in or Other ways.
+      expect(find.byType(CompatibleScootersScreen), findsOneWidget);
+      expect(find.text('Compatible scooters'), findsOneWidget);
+      expect(find.text('Continue in browser'), findsNothing);
+      expect(find.text('Other ways'), findsNothing);
       expect(find.text('City 4 Pro'), findsOneWidget);
       expect(find.text('Protected 4 Pro'), findsOneWidget);
       expect(find.text('Scooter PIN'), findsNothing);
+
+      // Going back returns to Sign in with Xiaomi cleanly, then re-signing in pushes Screen 2 again.
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(find.byType(CompatibleScootersScreen), findsNothing);
+      expect(find.text('Continue in browser'), findsOneWidget);
+
+      await tester.ensureVisible(find.text('Continue in browser'));
+      await tester.tap(find.text('Continue in browser'));
+      await tester.pumpAndSettle();
+      expect(find.byType(CompatibleScootersScreen), findsOneWidget);
+      expect(find.text('Continue in browser'), findsNothing);
+      expect(find.text('Other ways'), findsNothing);
 
       // Selecting the type 1 scooter reveals the PIN field; switching back hides it.
       await tester.ensureVisible(find.text('Protected 4 Pro'));
@@ -529,6 +546,9 @@ void main() {
       await tester.tap(find.text('Load scooter data'));
       await tester.pumpAndSettle();
 
+      expect(find.byType(CompatibleScootersScreen), findsOneWidget);
+      expect(find.text('Continue in browser'), findsNothing);
+      expect(find.text('Other ways'), findsNothing);
       expect(find.text('Imported 4 Pro'), findsOneWidget);
       await tester.ensureVisible(find.text('Verify & connect'));
       await tester.tap(find.text('Verify & connect'));

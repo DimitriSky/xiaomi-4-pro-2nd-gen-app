@@ -686,23 +686,14 @@ class XiaomiSignInScreen extends StatefulWidget {
 
 class _XiaomiSignInScreenState extends State<XiaomiSignInScreen> {
   final _importController = TextEditingController();
-  final _pinController = TextEditingController();
-  final _attachKeyController = TextEditingController();
 
   bool _signingIn = false;
+  bool _openingScooters = false;
   String _stage = 'Contacting Xiaomi…';
   QrLoginSession? _qrSession;
   String? _statusNote;
   String? _error;
   bool _otherWays = false;
-  List<OwnedScooter> _scooters = const [];
-  int _selectedIndex = 0;
-  KeyFormat? _explicitFormat;
-
-  OwnedScooter? get _selected =>
-      (_selectedIndex >= 0 && _selectedIndex < _scooters.length)
-      ? _scooters[_selectedIndex]
-      : null;
 
   @override
   void dispose() {
@@ -710,12 +701,40 @@ class _XiaomiSignInScreenState extends State<XiaomiSignInScreen> {
       unawaited(widget.driver.cancel());
     }
     _importController.dispose();
-    _pinController.dispose();
-    _attachKeyController.dispose();
     super.dispose();
   }
 
+  Future<void> _openDiscoveredScooters(
+    List<OwnedScooter> scooters, {
+    String? statusNote,
+  }) async {
+    if (_openingScooters ||
+        scooters.isEmpty ||
+        !mounted ||
+        ModalRoute.of(context)?.isCurrent != true) {
+      return;
+    }
+    _openingScooters = true;
+    try {
+      final res = await Navigator.push<SetupRequest>(
+        context,
+        MaterialPageRoute(
+          builder: (_) => CompatibleScootersScreen(
+            scooters: scooters,
+            statusNote: statusNote,
+          ),
+        ),
+      );
+      if (res != null && mounted) {
+        Navigator.pop<SetupRequest>(context, res);
+      }
+    } finally {
+      _openingScooters = false;
+    }
+  }
+
   Future<void> _startBrowserSignIn() async {
+    if (_signingIn || _openingScooters) return;
     setState(() {
       _signingIn = true;
       _stage = 'Contacting Xiaomi…';
@@ -723,6 +742,8 @@ class _XiaomiSignInScreenState extends State<XiaomiSignInScreen> {
       _error = null;
       _statusNote = null;
     });
+    List<OwnedScooter>? discovered;
+    String? partialNote;
     try {
       final devices = await widget.driver.signInWithBrowser(
         onSessionReady: (session) {
@@ -734,22 +755,24 @@ class _XiaomiSignInScreenState extends State<XiaomiSignInScreen> {
       );
       if (!mounted) return;
       setState(() {
-        _scooters = devices;
-        _selectedIndex = 0;
-        _explicitFormat = devices.first.keyFormat;
         _qrSession = null;
-        _pinController.clear();
+        if (devices.isEmpty) {
+          _error =
+              'No compatible Xiaomi Electric Scooter 4 Pro (2nd Gen) found.';
+        } else {
+          discovered = devices;
+        }
       });
     } on XiaomiAuthException catch (e) {
       if (!mounted) return;
       setState(() {
         _qrSession = null;
         if (e.kind == XiaomiAuthErrorKind.bleKeyUnavailable) {
-          _statusNote = e.message;
           if (e.partialScooters.isNotEmpty) {
-            _scooters = e.partialScooters;
-            _selectedIndex = 0;
-            _explicitFormat = null;
+            discovered = e.partialScooters;
+            partialNote = e.message;
+          } else {
+            _statusNote = e.message;
           }
         } else {
           _error = e.message;
@@ -765,6 +788,9 @@ class _XiaomiSignInScreenState extends State<XiaomiSignInScreen> {
       if (mounted) {
         setState(() => _signingIn = false);
       }
+    }
+    if (discovered != null && discovered!.isNotEmpty && mounted) {
+      await _openDiscoveredScooters(discovered!, statusNote: partialNote);
     }
   }
 
@@ -793,12 +819,7 @@ class _XiaomiSignInScreenState extends State<XiaomiSignInScreen> {
     });
     try {
       final parsed = OwnerDataParser.parse(_importController.text);
-      setState(() {
-        _scooters = parsed;
-        _selectedIndex = 0;
-        _explicitFormat = parsed.first.keyFormat;
-        _pinController.clear();
-      });
+      unawaited(_openDiscoveredScooters(parsed));
     } on XiaomiAuthException catch (e) {
       setState(() => _error = e.message);
     }
@@ -806,6 +827,7 @@ class _XiaomiSignInScreenState extends State<XiaomiSignInScreen> {
 
   Future<void> _pasteClipboard() async {
     final data = await Clipboard.getData(Clipboard.kTextPlain);
+    if (!mounted) return;
     final text = data?.text?.trim() ?? '';
     if (text.isEmpty) {
       setState(() => _error = 'Clipboard is empty.');
@@ -813,37 +835,6 @@ class _XiaomiSignInScreenState extends State<XiaomiSignInScreen> {
     }
     _importController.text = text;
     _loadImportedData();
-  }
-
-  void _connectSelected() {
-    final current = _selected;
-    if (current == null) return;
-    setState(() => _error = null);
-    try {
-      var target = current;
-      if (!target.hasKeyMaterial) {
-        final rawKey = _attachKeyController.text.replaceAll(RegExp(r'\s'), '');
-        target = OwnedScooter(
-          did: target.did,
-          name: target.name,
-          model: target.model,
-          mac: target.mac,
-          keyHex: rawKey,
-          keyFormat: _explicitFormat,
-          needsExplicitFormat: _explicitFormat == null,
-        );
-      } else if (target.needsExplicitFormat && _explicitFormat != null) {
-        target = target.withFormat(_explicitFormat!);
-      }
-      final ownerKey = target.toOwnerKey(pin: _pinController.text.trim());
-      Navigator.pop<SetupRequest>(context, (
-        key: ownerKey,
-        mac: target.mac,
-        name: target.name,
-      ));
-    } on XiaomiAuthException catch (e) {
-      setState(() => _error = e.message);
-    }
   }
 
   Future<void> _switchToAdvanced() async {
@@ -858,14 +849,6 @@ class _XiaomiSignInScreenState extends State<XiaomiSignInScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final selected = _selected;
-    final effectiveFormat = selected == null
-        ? null
-        : (selected.hasKeyMaterial && !selected.needsExplicitFormat
-              ? selected.keyFormat
-              : _explicitFormat);
-    final needsPin = effectiveFormat == KeyFormat.pinEncrypted;
-
     final v2 = context.finish.v2;
     return AppScaffold(
       title: widget.replacing ? 'Replace key' : 'Sign in with Xiaomi',
@@ -984,185 +967,6 @@ class _XiaomiSignInScreenState extends State<XiaomiSignInScreen> {
                       ),
                     ),
                   ],
-                  if (_scooters.isNotEmpty) ...[
-                    const SizedBox(height: 22),
-                    const Text(
-                      'Compatible scooters',
-                      style: TextStyle(
-                        fontWeight: FontWeight.w700,
-                        fontSize: 19,
-                      ),
-                    ),
-                    const SizedBox(height: 10),
-                    for (var i = 0; i < _scooters.length; i++)
-                      Padding(
-                        padding: const EdgeInsets.only(bottom: 10),
-                        child: InkWell(
-                          borderRadius: BorderRadius.circular(18),
-                          onTap: () => setState(() {
-                            Tactile.click(Pulse.tick);
-                            _selectedIndex = i;
-                            _explicitFormat = _scooters[i].keyFormat;
-                            _pinController.clear();
-                          }),
-                          child: SurfacePanel(
-                            padding: const EdgeInsets.all(14),
-                            radius: 18,
-                            selected: i == _selectedIndex,
-                            child: Row(
-                              children: [
-                                Icon(
-                                  i == _selectedIndex
-                                      ? Icons.radio_button_checked_rounded
-                                      : Icons.radio_button_off_rounded,
-                                  color: i == _selectedIndex
-                                      ? context.finish.accent
-                                      : context.finish.secondary,
-                                ),
-                                const SizedBox(width: 12),
-                                Expanded(
-                                  child: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: [
-                                      Text(
-                                        _scooters[i].name,
-                                        style: const TextStyle(
-                                          fontWeight: FontWeight.w700,
-                                          fontSize: 16,
-                                        ),
-                                      ),
-                                      const SizedBox(height: 3),
-                                      Text(
-                                        [
-                                          '4 Pro (2nd Gen)',
-                                          if (_scooters[i].mac != null)
-                                            maskIdentifier(_scooters[i].mac!),
-                                          if (!_scooters[i].hasKeyMaterial)
-                                            'Key required'
-                                          else if (_scooters[i]
-                                              .needsExplicitFormat)
-                                            'Confirm passcode mode'
-                                          else if (_scooters[i].requiresPin)
-                                            'Passcode required'
-                                          else
-                                            'No passcode',
-                                        ].join(' · '),
-                                        style: TextStyle(
-                                          color: context.finish.secondary,
-                                          fontSize: 13,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                      ),
-                    if (selected != null && !selected.hasKeyMaterial) ...[
-                      const SizedBox(height: 10),
-                      TextField(
-                        onTap: Pulse.tap.play,
-                        onTapAlwaysCalled: true,
-                        controller: _attachKeyController,
-                        obscureText: true,
-                        enableSuggestions: false,
-                        autocorrect: false,
-                        enableIMEPersonalizedLearning: false,
-                        decoration: const InputDecoration(
-                          labelText: '64-character BLE key',
-                          hintText: '64 hexadecimal characters',
-                          prefixIcon: Icon(Icons.key_rounded),
-                        ),
-                      ),
-                    ],
-                    if (selected != null &&
-                        (!selected.hasKeyMaterial ||
-                            selected.needsExplicitFormat)) ...[
-                      const SizedBox(height: 14),
-                      const Text(
-                        'Xiaomi Home scooter passcode setting',
-                        style: TextStyle(
-                          fontWeight: FontWeight.w600,
-                          fontSize: 14,
-                        ),
-                      ),
-                      const SizedBox(height: 8),
-                      if (context.finish.v2)
-                        Choice(
-                          options: const [
-                            (KeyFormat.pinEncrypted, 'On', Icons.pin_outlined),
-                            (KeyFormat.plain, 'Off', Icons.lock_open_rounded),
-                          ],
-                          value: _explicitFormat,
-                          onChanged: (v) => setState(() {
-                            Tactile.click(Pulse.tick);
-                            _explicitFormat = v;
-                          }),
-                        )
-                      else
-                        SegmentedButton<KeyFormat>(
-                          emptySelectionAllowed: true,
-                          segments: const [
-                            ButtonSegment(
-                              value: KeyFormat.plain,
-                              label: Text('Off (type 0)'),
-                              icon: Icon(Icons.lock_open_rounded),
-                            ),
-                            ButtonSegment(
-                              value: KeyFormat.pinEncrypted,
-                              label: Text('On (type 1)'),
-                              icon: Icon(Icons.pin_outlined),
-                            ),
-                          ],
-                          selected: {?_explicitFormat},
-                          onSelectionChanged: (s) => setState(() {
-                            Tactile.click(Pulse.tick);
-                            _explicitFormat = s.isEmpty ? null : s.first;
-                          }),
-                        ),
-                    ],
-                    if (needsPin) ...[
-                      const SizedBox(height: 12),
-                      TextField(
-                        onTap: Pulse.tap.play,
-                        onTapAlwaysCalled: true,
-                        controller: _pinController,
-                        keyboardType: TextInputType.number,
-                        obscureText: true,
-                        enableSuggestions: false,
-                        autocorrect: false,
-                        enableIMEPersonalizedLearning: false,
-                        inputFormatters: [
-                          FilteringTextInputFormatter.digitsOnly,
-                        ],
-                        decoration: const InputDecoration(
-                          labelText: 'Scooter PIN',
-                          hintText: 'Passcode set in Xiaomi Home',
-                          prefixIcon: Icon(Icons.pin_outlined),
-                        ),
-                      ),
-                    ] else if (effectiveFormat == KeyFormat.plain) ...[
-                      Padding(
-                        padding: EdgeInsets.only(top: 10),
-                        child: Text(
-                          'No scooter PIN required (unencrypted owner LTMK, encrypt_type 0).',
-                          style: TextStyle(
-                            color: context.finish.accent,
-                            fontSize: 13,
-                          ),
-                        ),
-                      ),
-                    ],
-                    const SizedBox(height: 16),
-                    SurfaceAction(
-                      onPressed: Tactile.button(_connectSelected),
-                      icon: Icons.bluetooth_searching_rounded,
-                      label: 'Verify & connect',
-                    ),
-                  ],
                   if (v2) ...[
                     const SizedBox(height: 18),
                     TextButton.icon(
@@ -1243,6 +1047,303 @@ class _XiaomiSignInScreenState extends State<XiaomiSignInScreen> {
                       label: const Text('Advanced setup (manual BLE key)'),
                     ),
                   ],
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class CompatibleScootersScreen extends StatefulWidget {
+  final List<OwnedScooter> scooters;
+  final String? statusNote;
+
+  CompatibleScootersScreen({required this.scooters, this.statusNote, super.key})
+    : assert(scooters.isNotEmpty);
+
+  @override
+  State<CompatibleScootersScreen> createState() =>
+      _CompatibleScootersScreenState();
+}
+
+class _CompatibleScootersScreenState extends State<CompatibleScootersScreen> {
+  final _pinController = TextEditingController();
+  final _attachKeyController = TextEditingController();
+
+  int _selectedIndex = 0;
+  KeyFormat? _explicitFormat;
+  String? _error;
+
+  OwnedScooter get _selected => widget.scooters[_selectedIndex];
+
+  @override
+  void initState() {
+    super.initState();
+    _explicitFormat = widget.scooters.first.keyFormat;
+  }
+
+  @override
+  void dispose() {
+    _pinController.dispose();
+    _attachKeyController.dispose();
+    super.dispose();
+  }
+
+  void _connectSelected() {
+    setState(() => _error = null);
+    try {
+      var target = _selected;
+      if (!target.hasKeyMaterial) {
+        final rawKey = _attachKeyController.text.replaceAll(RegExp(r'\s'), '');
+        target = OwnedScooter(
+          did: target.did,
+          name: target.name,
+          model: target.model,
+          mac: target.mac,
+          keyHex: rawKey,
+          keyFormat: _explicitFormat,
+          needsExplicitFormat: _explicitFormat == null,
+        );
+      } else if (target.needsExplicitFormat && _explicitFormat != null) {
+        target = target.withFormat(_explicitFormat!);
+      }
+      final ownerKey = target.toOwnerKey(pin: _pinController.text.trim());
+      Navigator.pop<SetupRequest>(context, (
+        key: ownerKey,
+        mac: target.mac,
+        name: target.name,
+      ));
+    } on XiaomiAuthException catch (e) {
+      setState(() => _error = e.message);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final selected = _selected;
+    final effectiveFormat =
+        selected.hasKeyMaterial && !selected.needsExplicitFormat
+        ? selected.keyFormat
+        : _explicitFormat;
+    final needsPin = effectiveFormat == KeyFormat.pinEncrypted;
+
+    return AppScaffold(
+      title: 'Compatible scooters',
+      body: SafeArea(
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 520),
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.all(22),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (widget.statusNote != null) ...[
+                    SurfacePanel(
+                      padding: const EdgeInsets.all(14),
+                      radius: 16,
+                      child: Text(
+                        widget.statusNote!,
+                        style: TextStyle(
+                          color: context.finish.secondary,
+                          height: 1.4,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                  ],
+                  if (_error != null) ...[
+                    Container(
+                      padding: const EdgeInsets.all(14),
+                      decoration: BoxDecoration(
+                        color: context.finish.errorFill,
+                        borderRadius: BorderRadius.circular(16),
+                      ),
+                      child: Semantics(
+                        liveRegion: true,
+                        child: Text(
+                          _error!,
+                          style: TextStyle(
+                            color: context.finish.danger,
+                            height: 1.4,
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                  ],
+                  for (var i = 0; i < widget.scooters.length; i++)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 10),
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(18),
+                        onTap: () => setState(() {
+                          Tactile.click(Pulse.tick);
+                          _selectedIndex = i;
+                          _explicitFormat = widget.scooters[i].keyFormat;
+                          _pinController.clear();
+                          _attachKeyController.clear();
+                          _error = null;
+                        }),
+                        child: SurfacePanel(
+                          padding: const EdgeInsets.all(14),
+                          radius: 18,
+                          selected: i == _selectedIndex,
+                          child: Row(
+                            children: [
+                              Icon(
+                                i == _selectedIndex
+                                    ? Icons.radio_button_checked_rounded
+                                    : Icons.radio_button_off_rounded,
+                                color: i == _selectedIndex
+                                    ? context.finish.accent
+                                    : context.finish.secondary,
+                              ),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      widget.scooters[i].name,
+                                      style: const TextStyle(
+                                        fontWeight: FontWeight.w700,
+                                        fontSize: 16,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 3),
+                                    Text(
+                                      [
+                                        '4 Pro (2nd Gen)',
+                                        if (widget.scooters[i].mac != null)
+                                          maskIdentifier(
+                                            widget.scooters[i].mac!,
+                                          ),
+                                        if (!widget.scooters[i].hasKeyMaterial)
+                                          'Key required'
+                                        else if (widget
+                                            .scooters[i]
+                                            .needsExplicitFormat)
+                                          'Confirm passcode mode'
+                                        else if (widget.scooters[i].requiresPin)
+                                          'Passcode required'
+                                        else
+                                          'No passcode',
+                                      ].join(' · '),
+                                      style: TextStyle(
+                                        color: context.finish.secondary,
+                                        fontSize: 13,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  if (!selected.hasKeyMaterial) ...[
+                    const SizedBox(height: 10),
+                    TextField(
+                      onTap: Pulse.tap.play,
+                      onTapAlwaysCalled: true,
+                      controller: _attachKeyController,
+                      obscureText: true,
+                      enableSuggestions: false,
+                      autocorrect: false,
+                      enableIMEPersonalizedLearning: false,
+                      decoration: const InputDecoration(
+                        labelText: '64-character BLE key',
+                        hintText: '64 hexadecimal characters',
+                        prefixIcon: Icon(Icons.key_rounded),
+                      ),
+                    ),
+                  ],
+                  if (!selected.hasKeyMaterial ||
+                      selected.needsExplicitFormat) ...[
+                    const SizedBox(height: 14),
+                    const Text(
+                      'Xiaomi Home scooter passcode setting',
+                      style: TextStyle(
+                        fontWeight: FontWeight.w600,
+                        fontSize: 14,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    if (context.finish.v2)
+                      Choice(
+                        options: const [
+                          (KeyFormat.pinEncrypted, 'On', Icons.pin_outlined),
+                          (KeyFormat.plain, 'Off', Icons.lock_open_rounded),
+                        ],
+                        value: _explicitFormat,
+                        onChanged: (v) => setState(() {
+                          Tactile.click(Pulse.tick);
+                          _explicitFormat = v;
+                        }),
+                      )
+                    else
+                      SegmentedButton<KeyFormat>(
+                        emptySelectionAllowed: true,
+                        segments: const [
+                          ButtonSegment(
+                            value: KeyFormat.plain,
+                            label: Text('Off (type 0)'),
+                            icon: Icon(Icons.lock_open_rounded),
+                          ),
+                          ButtonSegment(
+                            value: KeyFormat.pinEncrypted,
+                            label: Text('On (type 1)'),
+                            icon: Icon(Icons.pin_outlined),
+                          ),
+                        ],
+                        selected: {?_explicitFormat},
+                        onSelectionChanged: (s) => setState(() {
+                          Tactile.click(Pulse.tick);
+                          _explicitFormat = s.isEmpty ? null : s.first;
+                        }),
+                      ),
+                  ],
+                  if (needsPin) ...[
+                    const SizedBox(height: 12),
+                    TextField(
+                      onTap: Pulse.tap.play,
+                      onTapAlwaysCalled: true,
+                      controller: _pinController,
+                      keyboardType: TextInputType.number,
+                      obscureText: true,
+                      enableSuggestions: false,
+                      autocorrect: false,
+                      enableIMEPersonalizedLearning: false,
+                      inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                      decoration: const InputDecoration(
+                        labelText: 'Scooter PIN',
+                        hintText: 'Passcode set in Xiaomi Home',
+                        prefixIcon: Icon(Icons.pin_outlined),
+                      ),
+                    ),
+                  ] else if (effectiveFormat == KeyFormat.plain) ...[
+                    Padding(
+                      padding: const EdgeInsets.only(top: 10),
+                      child: Text(
+                        'No scooter PIN required (unencrypted owner LTMK, encrypt_type 0).',
+                        style: TextStyle(
+                          color: context.finish.accent,
+                          fontSize: 13,
+                        ),
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 16),
+                  SurfaceAction(
+                    onPressed: Tactile.button(_connectSelected),
+                    icon: Icons.bluetooth_searching_rounded,
+                    label: 'Verify & connect',
+                  ),
                 ],
               ),
             ),
