@@ -215,6 +215,7 @@ void paintAppIcon(
   bool ground = true,
   bool mark = true,
   double scale = .62,
+  bool front = false,
 }) {
   final rect = Offset.zero & Size.square(size);
   if (ground) {
@@ -254,17 +255,18 @@ void paintAppIcon(
   if (!mark) return;
   final side = size * scale;
   canvas.save();
-  // The drawing is slightly heavier at the bottom. Centre it optically.
-  canvas.translate(
-    (size - side) / 2 + side * .005,
-    (size - side) / 2 + side * .005,
-  );
-  const KeyLine(day: false).paint(canvas, Size.square(side));
+  // The drawing is slightly heavier at the bottom. Shift the front-wheel
+  // variant slightly right so the lower rear dot and front wheel have equal
+  // clearance inside both circular and rounded-square launcher masks.
+  final dx = front ? side * .018 : side * .005;
+  final dy = side * .005;
+  canvas.translate((size - side) / 2 + dx, (size - side) / 2 + dy);
+  KeyLine(day: false, front: front).paint(canvas, Size.square(side));
   // A thin highlight turns the stroke into a glass tube.
   canvas.scale(side / 100);
   canvas.translate(-.9, -1.1);
   canvas.drawPath(
-    KeyLine.line(false),
+    KeyLine.line(front),
     Paint()
       ..style = PaintingStyle.stroke
       ..strokeWidth = 1.7
@@ -274,7 +276,7 @@ void paintAppIcon(
   );
   canvas.drawArc(
     Rect.fromCircle(
-      center: KeyLine.dot(false) + const Offset(.9, 1.1),
+      center: KeyLine.dot(front) + const Offset(.9, 1.1),
       radius: 5.6,
     ),
     math.pi * 1.02,

@@ -37,7 +37,7 @@
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/key_widget_info" />
         </receiver>
         <activity
-            android:name=".MainActivity"
+            android:name=".LauncherActivity"
             android:exported="true"
             android:launchMode="singleTop"
             android:taskAffinity=""
@@ -49,7 +49,10 @@
               android:name="io.flutter.embedding.android.NormalTheme"
               android:resource="@style/NormalTheme"
               />
-            <intent-filter>
+            <!-- Kept only in source XML for flutter_tools pre-build discovery;
+                 stripped from the merged APK manifest so aliases are the sole
+                 MAIN/LAUNCHER entry points. -->
+            <intent-filter tools:node="remove">
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
@@ -60,6 +63,30 @@
                 <data android:scheme="scooterkey" android:host="oauth" android:pathPrefix="/callback"/>
             </intent-filter>
         </activity>
+        <activity-alias
+            android:name=".MainActivity"
+            android:targetActivity=".LauncherActivity"
+            android:enabled="true"
+            android:exported="true"
+            android:label="ScooterKey"
+            android:icon="@mipmap/ic_launcher">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".FrontWheelActivity"
+            android:targetActivity=".LauncherActivity"
+            android:enabled="false"
+            android:exported="true"
+            android:label="ScooterKey"
+            android:icon="@mipmap/ic_launcher_front">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+        </activity-alias>
         <meta-data
             android:name="flutterEmbedding"
             android:value="2" />

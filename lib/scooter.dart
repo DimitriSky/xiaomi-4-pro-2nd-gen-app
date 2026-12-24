@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
+import 'app_icon.dart';
 import 'appearance.dart';
 import 'controls/skin.dart';
 import 'glass.dart' show loadGlass;
@@ -284,12 +285,14 @@ class Dashboard extends ChangeNotifier {
     Radio? radio,
     Vault? vault,
     ChargeNotifications? notifications,
+    AppIcon? appIcon,
     DateTime Function()? clock,
     List<Duration>? reconnectDelays,
     Duration? backgroundPollInterval,
     Duration? maxOutOfRangeDuration,
   }) : radio = radio ?? Radio(),
        notifications = notifications ?? ChargeNotifications(),
+       appIcon = appIcon ?? AppIcon(),
        vault = vault ?? Vault(),
        _clock = clock ?? DateTime.now,
        _reconnectDelays = reconnectDelays ?? _defaultReconnectDelays,
@@ -308,6 +311,7 @@ class Dashboard extends ChangeNotifier {
     Duration(seconds: 45),
   ];
   final ChargeNotifications notifications;
+  final AppIcon appIcon;
   final DateTime Function() _clock;
   final List<Duration> _reconnectDelays;
   final Duration _backgroundPollInterval;
@@ -325,6 +329,7 @@ class Dashboard extends ChangeNotifier {
   Future<void> prepareAppearance() async {
     if (_prepared) return;
     await _restorePreferences();
+    unawaited(refreshAppIcon());
     final loaded = await _load(preferences.finish);
     if (_disposed) {
       loaded?.dispose();
@@ -333,6 +338,62 @@ class Dashboard extends ChangeNotifier {
     _prepared = true;
     _assets = loaded;
     appearance.value = preferences.finish;
+  }
+
+  /// Active launcher icon reported by the OS (`false` = rear wheel default,
+  /// `true` = front wheel). Read-only on startup; never auto-mutated.
+  bool frontWheelIcon = false;
+  int _iconSeq = 0;
+  int _iconInFlight = 0;
+  Future<void> _iconQueue = Future.value();
+  bool get switchingAppIcon => _iconInFlight > 0;
+
+  Future<void> refreshAppIcon() async {
+    final seq = _iconSeq;
+    try {
+      final active = await appIcon.current();
+      if (_disposed || seq != _iconSeq) return;
+      if (frontWheelIcon != active) {
+        frontWheelIcon = active;
+        notifyListeners();
+      }
+    } catch (_) {
+      // Keep the last known icon if the platform query fails transiently.
+    }
+  }
+
+  Future<void> selectAppIcon(bool front) {
+    final seq = ++_iconSeq;
+    if (frontWheelIcon != front) {
+      frontWheelIcon = front;
+      notifyListeners();
+    }
+    _iconInFlight++;
+    final write = _iconQueue.then((_) async {
+      try {
+        if (_disposed || seq != _iconSeq) return;
+        final applied = await appIcon.select(front);
+        if (_disposed || seq != _iconSeq) return;
+        if (frontWheelIcon != applied) {
+          frontWheelIcon = applied;
+          notifyListeners();
+        }
+      } catch (e) {
+        var actual = false;
+        try {
+          actual = await appIcon.current();
+        } catch (_) {}
+        if (!_disposed && seq == _iconSeq) {
+          frontWheelIcon = actual;
+          notifyListeners();
+        }
+        if (seq == _iconSeq) rethrow;
+      } finally {
+        _iconInFlight--;
+      }
+    });
+    _iconQueue = write.catchError((Object _) {});
+    return write;
   }
 
   Future<void> _restorePreferences() async {
@@ -1225,6 +1286,7 @@ class Dashboard extends ChangeNotifier {
     if (!_prepared) {
       await _restorePreferences();
       if (_disposed) return;
+      unawaited(refreshAppIcon());
       appearance.value = preferences.finish;
     }
     try {
@@ -1298,6 +1360,7 @@ class Dashboard extends ChangeNotifier {
     foreground = true;
     _endGrace();
     _cancelReconnect();
+    unawaited(refreshAppIcon());
     if (preferences.autoConnectInBackground && paired && !demo) {
       _userDisconnected = false;
       _outOfRangeSince = null;

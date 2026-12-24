@@ -26,6 +26,71 @@ import UIKit
       name: "scooter/feedback",
       binaryMessenger: messenger
     ).setMethodCallHandler(feedback.handle)
+    FlutterMethodChannel(
+      name: "scooter/icon",
+      binaryMessenger: messenger
+    ).setMethodCallHandler(Self.handleAppIcon)
+  }
+
+  private static func handleAppIcon(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
+    let runOnMain = { (block: @escaping () -> Void) in
+      if Thread.isMainThread {
+        block()
+      } else {
+        DispatchQueue.main.async(execute: block)
+      }
+    }
+    switch call.method {
+    case "get":
+      runOnMain {
+        result(UIApplication.shared.alternateIconName == "AppIconFront")
+      }
+    case "set":
+      guard let front = call.arguments as? Bool else {
+        result(
+          FlutterError(
+            code: "invalid_args",
+            message: "Expected boolean icon flag.",
+            details: nil
+          )
+        )
+        return
+      }
+      runOnMain {
+        guard UIApplication.shared.supportsAlternateIcons else {
+          result(
+            FlutterError(
+              code: "unsupported",
+              message: "Alternate app icons are not supported on this device.",
+              details: nil
+            )
+          )
+          return
+        }
+        let target: String? = front ? "AppIconFront" : nil
+        if UIApplication.shared.alternateIconName == target {
+          result(front)
+          return
+        }
+        UIApplication.shared.setAlternateIconName(target) { error in
+          DispatchQueue.main.async {
+            if let error = error {
+              result(
+                FlutterError(
+                  code: "icon_failed",
+                  message: error.localizedDescription,
+                  details: nil
+                )
+              )
+            } else {
+              result(UIApplication.shared.alternateIconName == "AppIconFront")
+            }
+          }
+        }
+      }
+    default:
+      result(FlutterMethodNotImplemented)
+    }
   }
 
   override func application(

@@ -23,7 +23,7 @@ import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodChannel
 
 // Shortcuts can open the dashboard only. No external intent can actuate the motor.
-internal fun Context.dashboard() = Intent(this, MainActivity::class.java).apply {
+internal fun Context.dashboard() = Intent(this, LauncherActivity::class.java).apply {
     flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
 }
 
@@ -31,9 +31,10 @@ internal fun Context.shortcut() = PendingIntent.getActivity(
     this, 0, dashboard(), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
 )
 
-class MainActivity : FlutterActivity() {
+class LauncherActivity : FlutterActivity() {
     private var feedbackChannel: MethodChannel? = null
     private var tactileFeedback: TactileFeedback? = null
+    private var appInitiatedFinish = false
 
     override fun provideFlutterEngine(context: Context): FlutterEngine {
         return (application as ScooterKeyApp).ensureEngine()
@@ -43,9 +44,9 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         // Engine-scoped channels are registered once in ScooterKeyApp so BLE
-        // scanning and notifications keep working if MainActivity is swiped
+        // scanning and notifications keep working if LauncherActivity is swiped
         // from Recents while surviveRecents is enabled. TactileFeedback is
-        // Activity-scoped and rebinds whenever MainActivity attaches.
+        // Activity-scoped and rebinds whenever LauncherActivity attaches.
         val feedback = TactileFeedback(this)
         tactileFeedback = feedback
         feedbackChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "scooter/feedback").also {
@@ -54,25 +55,46 @@ class MainActivity : FlutterActivity() {
         deliverOAuthIntent(intent)
     }
 
+    override fun onResume() {
+        super.onResume()
+        (application as? ScooterKeyApp)?.activityVisible = true
+    }
+
+    override fun onPause() {
+        (application as? ScooterKeyApp)?.activityVisible = false
+        super.onPause()
+    }
+
+    override fun finish() {
+        appInitiatedFinish = true
+        super.finish()
+    }
+
     override fun onDestroy() {
         feedbackChannel?.setMethodCallHandler(null)
         feedbackChannel = null
         tactileFeedback?.dispose()
         tactileFeedback = null
         val app = application as? ScooterKeyApp
+        val iconSwitchFinishing =
+            isFinishing && !appInitiatedFinish && app?.consumeIconSwitchProtection() == true
         val keepAlive = ChargeMonitorService.surviveRecents &&
             (ChargeMonitorService.isRunning || ChargeMonitorService.isStarting) &&
             !ChargeMonitorService.stopRequested
-        val shouldDestroyEngine = !keepAlive && isFinishing
+        val shouldDestroyEngine = !keepAlive && !iconSwitchFinishing && isFinishing
         if (shouldDestroyEngine) {
             app?.backgroundScan?.stop()
             app?.stopWatchService()
         }
-        try {
-            stopService(Intent(this, SignInKeepAliveService::class.java))
-        } catch (_: Throwable) {}
+        if (!iconSwitchFinishing) {
+            try {
+                stopService(Intent(this, SignInKeepAliveService::class.java))
+            } catch (_: Throwable) {}
+        }
         super.onDestroy()
-        if (shouldDestroyEngine) {
+        if (iconSwitchFinishing) {
+            app?.reopenAfterIconSwitch()
+        } else if (shouldDestroyEngine) {
             app?.destroyEngine()
         }
     }

@@ -4,9 +4,11 @@ import android.app.Application
 import android.appwidget.AppWidgetManager
 import android.content.ComponentName
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.embedding.engine.FlutterEngineCache
 import io.flutter.embedding.engine.dart.DartExecutor
@@ -36,6 +38,12 @@ class ScooterKeyApp : Application() {
         private set
     var chargeChannel: MethodChannel? = null
         private set
+    @Volatile
+    var activityVisible = false
+    @Volatile
+    private var iconSwitchProtectedUntil = 0L
+    @Volatile
+    private var shouldReopenOnIconSwitch = false
     private val mainHandler = Handler(Looper.getMainLooper())
 
     override fun onCreate() {
@@ -84,10 +92,123 @@ class ScooterKeyApp : Application() {
         }
     }
 
+    internal fun consumeIconSwitchProtection(): Boolean {
+        val active = SystemClock.elapsedRealtime() <= iconSwitchProtectedUntil
+        if (active) iconSwitchProtectedUntil = 0L
+        return active
+    }
+
+    internal fun reopenAfterIconSwitch() {
+        val reopen = shouldReopenOnIconSwitch
+        shouldReopenOnIconSwitch = false
+        if (!reopen) return
+        mainHandler.post {
+            try {
+                startActivity(dashboard().addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION))
+            } catch (_: Throwable) {}
+        }
+    }
+
+    private fun rearIconAlias() = ComponentName(this, "$packageName.MainActivity")
+    private fun frontIconAlias() = ComponentName(this, "$packageName.FrontWheelActivity")
+
+    private fun verifyAliasDeclared(component: ComponentName) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            packageManager.getActivityInfo(
+                component,
+                PackageManager.ComponentInfoFlags.of(
+                    PackageManager.MATCH_DISABLED_COMPONENTS.toLong()
+                ),
+            )
+        } else {
+            @Suppress("DEPRECATION")
+            packageManager.getActivityInfo(component, PackageManager.MATCH_DISABLED_COMPONENTS)
+        }
+    }
+
+    fun isFrontAppIconEnabled(): Boolean =
+        packageManager.getComponentEnabledSetting(frontIconAlias()) ==
+            PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+
+    fun setFrontAppIconEnabled(front: Boolean): Boolean {
+        val rearAlias = rearIconAlias()
+        val frontAlias = frontIconAlias()
+        verifyAliasDeclared(rearAlias)
+        verifyAliasDeclared(frontAlias)
+
+        val frontState = packageManager.getComponentEnabledSetting(frontAlias)
+        val rearState = packageManager.getComponentEnabledSetting(rearAlias)
+        val frontEnabled = frontState == PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+        val rearEnabled =
+            rearState == PackageManager.COMPONENT_ENABLED_STATE_DEFAULT ||
+                rearState == PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+        if ((front && frontEnabled && !rearEnabled) ||
+            (!front && !frontEnabled && rearEnabled)
+        ) {
+            return front
+        }
+
+        val enableTarget = if (front) frontAlias else rearAlias
+        val disableTarget = if (front) rearAlias else frontAlias
+        shouldReopenOnIconSwitch = activityVisible
+        iconSwitchProtectedUntil = SystemClock.elapsedRealtime() + 2_500L
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            packageManager.setComponentEnabledSettings(
+                listOf(
+                    PackageManager.ComponentEnabledSetting(
+                        enableTarget,
+                        PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
+                        PackageManager.DONT_KILL_APP,
+                    ),
+                    PackageManager.ComponentEnabledSetting(
+                        disableTarget,
+                        PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+                        PackageManager.DONT_KILL_APP,
+                    ),
+                )
+            )
+        } else {
+            // Enable the new entry point before disabling the old one so zero
+            // launcher entry points are never exposed.
+            packageManager.setComponentEnabledSetting(
+                enableTarget,
+                PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
+                PackageManager.DONT_KILL_APP,
+            )
+            packageManager.setComponentEnabledSetting(
+                disableTarget,
+                PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+                PackageManager.DONT_KILL_APP,
+            )
+        }
+        return isFrontAppIconEnabled()
+    }
+
     private fun configureChannels(flutterEngine: FlutterEngine) {
         val messenger = flutterEngine.dartExecutor.binaryMessenger
         EventChannel(messenger, "scooter/backgroundScan")
             .setStreamHandler(backgroundScan)
+
+        MethodChannel(messenger, "scooter/icon")
+            .setMethodCallHandler { call, result ->
+                try {
+                    when (call.method) {
+                        "get" -> result.success(isFrontAppIconEnabled())
+                        "set" -> {
+                            val front = call.arguments as? Boolean
+                            if (front == null) {
+                                result.error("invalid_args", "Expected boolean icon flag.", null)
+                            } else {
+                                result.success(setFrontAppIconEnabled(front))
+                            }
+                        }
+                        else -> result.notImplemented()
+                    }
+                } catch (e: Throwable) {
+                    result.error("icon_failed", e.message ?: "Could not change the app icon.", null)
+                }
+            }
 
         MethodChannel(messenger, "scooter/widget")
             .setMethodCallHandler { call, result ->

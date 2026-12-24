@@ -1,7 +1,9 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:permission_handler/permission_handler.dart';
 
 import 'appearance.dart';
@@ -48,6 +50,38 @@ class _DashboardSettingsState extends State<DashboardSettings> {
   late int lockKeepAliveMinutes = initial.lockKeepAliveMinutes;
   late int autoConnectMinutes = initial.autoConnectMinutes;
   int revision = 0;
+  int _iconRevision = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(widget.dashboard.refreshAppIcon());
+  }
+
+  Future<void> _selectAppIcon(bool front, {required bool feedback}) async {
+    final d = widget.dashboard;
+    if (feedback) {
+      if (d.frontWheelIcon == front && !d.switchingAppIcon) return;
+      Pulse.tick.play();
+      MagneticSound.stage.play();
+    }
+    final current = ++_iconRevision;
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      await d.selectAppIcon(front);
+    } catch (e) {
+      if (current == _iconRevision && messenger.mounted) {
+        final message = switch (e) {
+          PlatformException(:final code) when code == 'unsupported' =>
+            'Alternate app icons are not supported on this device.',
+          _ => 'Could not change the app icon. Try again.',
+        };
+        messenger
+          ..hideCurrentSnackBar()
+          ..showSnackBar(SnackBar(content: Text(message)));
+      }
+    }
+  }
 
   /// Applies and saves an edit. [sound] replaces the click when the control
   /// has a sound of its own.
@@ -369,14 +403,30 @@ class _DashboardSettingsState extends State<DashboardSettings> {
                     LogoOptions(
                       front: frontWheelLogo,
                       motion: logoMotion,
-                      onFront: (v) => change(() => frontWheelLogo = v),
+                      onFront: (v) {
+                        unawaited(change(() => frontWheelLogo = v));
+                        unawaited(_selectAppIcon(v, feedback: false));
+                      },
                       toggle: toggle(
                         'Animated letters',
                         logoMotion,
                         (v) => logoMotion = v,
                       ),
                     ),
+                    section('App icon'),
                   ],
+                ]),
+                if (v2)
+                  ListenableBuilder(
+                    listenable: d,
+                    builder: (_, _) => AppIconPicker(
+                      inset: inset,
+                      front: d.frontWheelIcon,
+                      onChanged: (v) =>
+                          unawaited(_selectAppIcon(v, feedback: true)),
+                    ),
+                  ),
+                ...padded([
                   section('Motor sounds'),
                   group([
                     // Two columns. Choosing a sound plays it.
