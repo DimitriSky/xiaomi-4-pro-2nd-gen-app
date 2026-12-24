@@ -79,6 +79,7 @@ class WatchNotice {
   final String? rangeLabel;
   final String? timeLeftLabel;
   final String? detail;
+  final bool frontWheelLogo;
 
   const WatchNotice({
     required this.title,
@@ -90,6 +91,7 @@ class WatchNotice {
     this.rangeLabel,
     this.timeLeftLabel,
     this.detail,
+    this.frontWheelLogo = false,
   });
 
   Map<String, Object?> toMap() => {
@@ -102,6 +104,7 @@ class WatchNotice {
     if (rangeLabel != null) 'range': rangeLabel,
     if (timeLeftLabel != null) 'timeLeft': timeLeftLabel,
     if (detail != null) 'detail': detail,
+    'frontWheelLogo': frontWheelLogo,
   };
 
   @override
@@ -115,7 +118,8 @@ class WatchNotice {
       other.battery == battery &&
       other.rangeLabel == rangeLabel &&
       other.timeLeftLabel == timeLeftLabel &&
-      other.detail == detail;
+      other.detail == detail &&
+      other.frontWheelLogo == frontWheelLogo;
 
   @override
   int get hashCode => Object.hash(
@@ -128,6 +132,7 @@ class WatchNotice {
     rangeLabel,
     timeLeftLabel,
     detail,
+    frontWheelLogo,
   );
 
   @override

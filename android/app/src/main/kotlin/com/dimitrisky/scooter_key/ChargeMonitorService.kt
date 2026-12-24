@@ -24,6 +24,7 @@ internal data class WatchNotificationPayload(
     val range: String? = null,
     val timeLeft: String? = null,
     val detail: String? = null,
+    val frontWheelLogo: Boolean = false,
 ) {
     fun writeToIntent(intent: Intent) {
         intent.putExtra(ChargeMonitorService.EXTRA_TITLE, title)
@@ -40,6 +41,7 @@ internal data class WatchNotificationPayload(
         if (range != null) intent.putExtra(ChargeMonitorService.EXTRA_RANGE, range)
         if (timeLeft != null) intent.putExtra(ChargeMonitorService.EXTRA_TIME_LEFT, timeLeft)
         if (detail != null) intent.putExtra(ChargeMonitorService.EXTRA_DETAIL, detail)
+        intent.putExtra(ChargeMonitorService.EXTRA_FRONT_WHEEL_LOGO, frontWheelLogo)
     }
 
     companion object {
@@ -58,6 +60,7 @@ internal data class WatchNotificationPayload(
                 range = (args["range"] as? String)?.takeIf { it.isNotBlank() },
                 timeLeft = (args["timeLeft"] as? String)?.takeIf { it.isNotBlank() },
                 detail = (args["detail"] as? String)?.takeIf { it.isNotBlank() },
+                frontWheelLogo = args["frontWheelLogo"] as? Boolean ?: false,
             )
         }
 
@@ -85,6 +88,10 @@ internal data class WatchNotificationPayload(
                     ?.takeIf { it.isNotBlank() },
                 detail = intent.getStringExtra(ChargeMonitorService.EXTRA_DETAIL)
                     ?.takeIf { it.isNotBlank() },
+                frontWheelLogo = intent.getBooleanExtra(
+                    ChargeMonitorService.EXTRA_FRONT_WHEEL_LOGO,
+                    false,
+                ),
             )
         }
     }
@@ -265,6 +272,7 @@ private fun smallIconFor(payload: WatchNotificationPayload): Int = when {
     payload.status != "connected" -> R.drawable.ic_stat_searching
     payload.charging -> R.drawable.ic_stat_charging
     payload.locked == true -> R.drawable.ic_stat_lock
+    payload.frontWheelLogo -> R.drawable.ic_stat_scooter_front
     else -> R.drawable.ic_stat_scooter
 }
 
@@ -312,6 +320,7 @@ class ChargeMonitorService : Service() {
         const val EXTRA_RANGE = "range"
         const val EXTRA_TIME_LEFT = "time_left"
         const val EXTRA_DETAIL = "detail"
+        const val EXTRA_FRONT_WHEEL_LOGO = "front_wheel_logo"
         const val DEFAULT_TITLE = "Scooter status"
         const val DEFAULT_TEXT = "Keeping Bluetooth ready nearby."
         var onDisconnectRequested: (() -> Unit)? = null

@@ -657,6 +657,7 @@ class Dashboard extends ChangeNotifier {
       rangeLabel: rangeLabel,
       timeLeftLabel: timeLeftLabel,
       detail: detailParts.join(' · '),
+      frontWheelLogo: preferences.frontWheelLogo,
     );
   }
 

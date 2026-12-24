@@ -1395,4 +1395,45 @@ void main() {
       await d.release();
     },
   );
+
+  testWidgets(
+    'WatchNotice reflects frontWheelLogo preference and updates live when toggled',
+    (tester) async {
+      final p1 = Peripheral()
+        ..locked = false
+        ..charging = false
+        ..battery = 80;
+      final radio = ScriptedRadio(peripherals: [p1]);
+      final n = WatchTestNotifications();
+      final d = Dashboard(
+        radio: radio,
+        notifications: n,
+        vault: _vault(
+          stayConnected: false,
+          alerts: false,
+          autoConnect: true,
+          autoConnectMinutes: 60,
+        ),
+      )..select = (_) async => null;
+
+      await _start(tester, d);
+      expect(d.monitoring, isTrue);
+      expect(n.notices.last.frontWheelLogo, isFalse);
+      expect(n.notices.last.toMap()['frontWheelLogo'], isFalse);
+
+      await d.savePreferences(
+        const Preferences(
+          finish: Finish.night2,
+          alerts: false,
+          autoConnectInBackground: true,
+          autoConnectMinutes: 60,
+          frontWheelLogo: true,
+        ),
+      );
+      expect(n.notices.last.frontWheelLogo, isTrue);
+      expect(n.notices.last.toMap()['frontWheelLogo'], isTrue);
+
+      await d.release();
+    },
+  );
 }
