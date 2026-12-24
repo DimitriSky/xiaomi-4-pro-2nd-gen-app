@@ -90,7 +90,10 @@ internal data class WatchNotificationPayload(
     }
 }
 
-private fun Context.chargeNotification(alert: Boolean): Notification.Builder {
+private fun Context.chargeNotification(
+    alert: Boolean,
+    smallIcon: Int = if (alert) R.drawable.ic_stat_charging else R.drawable.ic_stat_scooter,
+): Notification.Builder {
     val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
         val channel = if (alert) {
             NotificationChannel(
@@ -120,7 +123,7 @@ private fun Context.chargeNotification(alert: Boolean): Notification.Builder {
         }
     }
     return builder
-        .setSmallIcon(R.drawable.ic_key)
+        .setSmallIcon(smallIcon)
         .setContentIntent(shortcut())
         .setVisibility(Notification.VISIBILITY_PUBLIC)
 }
@@ -258,10 +261,17 @@ private fun Context.buildWatchCompactRemoteViews(payload: WatchNotificationPaylo
     return views
 }
 
+private fun smallIconFor(payload: WatchNotificationPayload): Int = when {
+    payload.status != "connected" -> R.drawable.ic_stat_searching
+    payload.charging -> R.drawable.ic_stat_charging
+    payload.locked == true -> R.drawable.ic_stat_lock
+    else -> R.drawable.ic_stat_scooter
+}
+
 internal fun Context.buildWatchNotification(payload: WatchNotificationPayload): Notification {
     val compactViews = buildWatchCompactRemoteViews(payload)
     val expandedViews = buildWatchRemoteViews(payload)
-    val builder = chargeNotification(false)
+    val builder = chargeNotification(false, smallIcon = smallIconFor(payload))
         .setContentTitle(payload.title)
         .setContentText(payload.text)
         .setCustomContentView(compactViews)
