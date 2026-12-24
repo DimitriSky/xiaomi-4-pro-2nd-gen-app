@@ -1436,4 +1436,113 @@ void main() {
       await d.release();
     },
   );
+
+  testWidgets(
+    'minimizing immediately during cold-launch connect finishes cleanly on the same BLE link without disconnect/reconnect',
+    (tester) async {
+      final p1 = Peripheral()
+        ..locked = false
+        ..charging = false
+        ..battery = 82;
+      final connectStarted = Completer<void>();
+      final holdConnect = Completer<void>();
+      final radio = ScriptedRadio(peripherals: [p1])
+        ..connectStarted = connectStarted
+        ..holdConnect = holdConnect;
+      final n = WatchTestNotifications();
+      final d = Dashboard(
+        radio: radio,
+        notifications: n,
+        vault: _vault(
+          stayConnected: false,
+          alerts: false,
+          autoConnect: true,
+          autoConnectMinutes: 60,
+        ),
+        reconnectDelays: const [Duration(milliseconds: 80)],
+        backgroundPollInterval: const Duration(seconds: 30),
+      )..select = (_) async => null;
+
+      final launching = d.start();
+      await tester.pump(const Duration(milliseconds: 100));
+      await connectStarted.future;
+
+      // User immediately minimizes while connect() is still in flight.
+      d.background();
+      holdConnect.complete();
+      radio.holdConnect = null;
+      await _drain(tester, ticks: 12);
+      await launching;
+
+      // Connected once on the same link, telemetry populated, zero disconnect, zero bg reconnect scan!
+      expect(radio.connects, 1);
+      expect(radio.bgScans, 0);
+      expect(p1.closed, isFalse);
+      expect(d.monitoring, isTrue);
+      expect(d.watchPhase, WatchPhase.connected);
+      expect(d.data?.battery, 82);
+      expect(n.notices.last.battery, 82);
+      expect(n.notices.last.status, 'connected');
+
+      await d.release();
+    },
+  );
+
+  testWidgets(
+    'tapping Lock motor and immediately minimizing keeps the same warm BLE link without disconnect/reconnect',
+    (tester) async {
+      for (final autoConnect in [true, false]) {
+        final p1 = Peripheral()
+          ..locked = false
+          ..charging = false
+          ..battery = 80;
+        final radio = ScriptedRadio(peripherals: [p1]);
+        final n = WatchTestNotifications();
+        final d = Dashboard(
+          radio: radio,
+          notifications: n,
+          vault: _vault(
+            stayConnected: true,
+            minutes: 30,
+            alerts: false,
+            autoConnect: autoConnect,
+            autoConnectMinutes: 60,
+          ),
+          reconnectDelays: const [Duration(milliseconds: 80)],
+          backgroundPollInterval: const Duration(seconds: 30),
+        )..select = (_) async => null;
+
+        await _start(tester, d);
+        expect(radio.connects, 1);
+        expect(d.data?.locked, isFalse);
+
+        // Tap Lock motor, then minimize at the exact moment Locking motor… begins.
+        var minimized = false;
+        void onStage() {
+          if (!minimized && d.progress == 'Locking motor…') {
+            minimized = true;
+            d.background();
+          }
+        }
+
+        d.addListener(onStage);
+        final locking = d.run(desired: true);
+        await _drain(tester, ticks: 12);
+        await locking;
+        d.removeListener(onStage);
+
+        expect(minimized, isTrue);
+        expect(d.data?.locked, isTrue);
+        expect(p1.closed, isFalse);
+        expect(radio.connects, 1);
+        expect(radio.bgScans, 0);
+        expect(d.monitoring, isTrue);
+        expect(d.lockWatchActive, isTrue);
+        expect(n.running, isTrue);
+        expect(n.notices.last.locked, isTrue);
+        expect(n.notices.last.status, 'connected');
+        await d.release();
+      }
+    },
+  );
 }

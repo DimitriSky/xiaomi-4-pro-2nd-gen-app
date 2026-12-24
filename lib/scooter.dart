@@ -434,6 +434,7 @@ class Dashboard extends ChangeNotifier {
   bool _parkExpired = false;
   bool _autoConnectExpired = false;
   bool _connecting = false;
+  bool _connectingForeground = false;
   bool _sessionLive = false;
   DateTime? autoConnectUntil;
   Timer? _parkExpiryTimer, _autoConnectExpiryTimer, _reconnectTimer;
@@ -872,6 +873,48 @@ class Dashboard extends ChangeNotifier {
     } else if (_lastNotice != notice) {
       _lastNotice = notice;
       unawaited(notifications.updateWatch(notice));
+    }
+  }
+
+  Future<void> _prestartWatchForMotor(bool desired) async {
+    if (monitoring || !foreground || _disposed || demo || !paired) return;
+    final wanted =
+        (desired && preferences.stayConnectedWhenLocked) ||
+        (!desired && preferences.autoConnectInBackground && !_activelyCharging);
+    if (!wanted) return;
+    if (_startingWatch != null) {
+      await _startingWatch;
+      if (_disposed || monitoring || !foreground) return;
+    }
+    final notice = WatchNotice(
+      title: desired ? 'Locking scooter…' : 'Unlocking scooter…',
+      text: 'Keeping Bluetooth ready…',
+      status: 'connected',
+      locked: data?.locked,
+      charging: _activelyCharging,
+      battery: _sessionLive ? data?.battery : null,
+      rangeLabel: _sessionLive && range != null
+          ? '~${range!.toStringAsFixed(0)} km'
+          : null,
+      detail: 'Keeping Bluetooth ready…',
+      frontWheelLogo: preferences.frontWheelLogo,
+    );
+    final seq = ++_watchSeq;
+    final done = Completer<void>();
+    _startingWatch = done.future;
+    try {
+      final started = await notifications.startWatch(notice);
+      if (seq != _watchSeq || _disposed) {
+        if (started) await notifications.stop();
+        return;
+      }
+      if (started) {
+        monitoring = true;
+        _lastNotice = notice;
+      }
+    } finally {
+      if (identical(_startingWatch, done.future)) _startingWatch = null;
+      if (!done.isCompleted) done.complete();
     }
   }
 
@@ -1336,6 +1379,12 @@ class Dashboard extends ChangeNotifier {
     }
     _pollTimer?.cancel();
     if (busy && _readDone != null) {
+      if (_connectingForeground && monitoring && _shouldKeepAlive) {
+        // Scooter was already found and background watch is active: let the
+        // in-flight connect/auth/telemetry finish on this BLE link without
+        // tearing it down and reconnecting from scratch.
+        return;
+      }
       // Keep an in-flight read's one scan, but gate GATT until we return.
       // Expiration invalidates this read even if cleanup overlaps resume().
       final token = _foregroundScan!;
@@ -1496,14 +1545,22 @@ class Dashboard extends ChangeNotifier {
     final readOnly = desired == null && setup == null;
     final token = _foregroundScan = ScanToken();
     if (readOnly) _readDone = Completer<void>();
+    bool canKeepReadInBackground() =>
+        readOnly &&
+        _connectingForeground &&
+        !token.cancelled &&
+        !_disposed &&
+        monitoring &&
+        _shouldKeepAlive;
     bool active() =>
         !token.cancelled &&
         !_disposed &&
         foreground &&
         (readOnly || _generation == generation);
     Future<bool> canContinue() async {
+      if (canKeepReadInBackground()) return true;
       if (readOnly && !foreground) await _readResume?.future;
-      return active();
+      return active() || canKeepReadInBackground();
     }
 
     Link? link;
@@ -1522,6 +1579,14 @@ class Dashboard extends ChangeNotifier {
         );
         await _syncWatch(canStart: true);
         if (!await canContinue()) return;
+      }
+      if (desired != null && !monitoring) {
+        _stage('Checking motor…');
+        await _prestartWatchForMotor(desired);
+        if (!active()) {
+          if (!_shouldKeepAlive) _stopMonitoring();
+          return;
+        }
       }
       if (_reconnecting != null) {
         _stage('Checking connection…');
@@ -1582,6 +1647,14 @@ class Dashboard extends ChangeNotifier {
         );
         final foundId = found.id;
         final foundMac = found.mac ?? targetMac ?? normalizeMac(foundId);
+        if (readOnly &&
+            monitoring &&
+            _shouldKeepAlive &&
+            !token.cancelled &&
+            (foreground || (!forceReconnect && _autoConnectWanted))) {
+          _connectingForeground = true;
+          _endGrace();
+        }
         if (!await canContinue()) {
           throw const Trouble('Scan interrupted. Tap Reconnect.');
         }
@@ -1633,7 +1706,17 @@ class Dashboard extends ChangeNotifier {
             },
           );
           if (token.cancelled && (_userDisconnected || _disposed)) return;
-          if (active()) {
+          final keepAfterWrite =
+              active() ||
+              (!_disposed &&
+                  !_userDisconnected &&
+                  monitoring &&
+                  ((desired && preferences.stayConnectedWhenLocked) ||
+                      (!desired &&
+                          preferences.autoConnectInBackground &&
+                          !_activelyCharging) ||
+                      _shouldKeepAlive));
+          if (keepAfterWrite) {
             _warm = activeSession;
             link = null;
           }
@@ -1702,7 +1785,11 @@ class Dashboard extends ChangeNotifier {
           rethrow;
         }
       }
-      if (_disposed || _userDisconnected || (!active() && !sent)) return;
+      if (_disposed ||
+          _userDisconnected ||
+          (!active() && !sent && !canKeepReadInBackground())) {
+        return;
+      }
       if (!reused && !_sessionLive) {
         stats = const ChargeStats();
         fetchStats = true;
@@ -1734,6 +1821,7 @@ class Dashboard extends ChangeNotifier {
     } catch (e) {
       if (_disposed || _userDisconnected || _forgetting) return;
       if (!sent && token.cancelled) {
+        if (!_shouldKeepAlive) _stopMonitoring();
         if (!readOnly) error = 'Action interrupted. Try again.';
         return;
       }
@@ -1775,12 +1863,14 @@ class Dashboard extends ChangeNotifier {
       try {
         await link?.close();
       } finally {
+        final keepInBg = canKeepReadInBackground();
         _foregroundScan = null;
+        _connectingForeground = false;
         _readDone?.complete();
         _readDone = null;
         readingStatus = false;
         _stage(null);
-        if (fetchStats && active()) {
+        if (fetchStats && (active() || keepInBg)) {
           await _startPoll(telemetry: true);
         } else if (_warm != null) {
           _schedulePoll(afterWrite: sent);
