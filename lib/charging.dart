@@ -144,6 +144,7 @@ class ChargeNotifications {
   bool _asked = false;
   void Function()? _onDisconnect;
   WatchNotice? _pendingNotice;
+  bool _pendingPromptPermission = true;
 
   void attachDisconnectHandler(void Function()? handler) {
     _onDisconnect = handler;
@@ -161,11 +162,13 @@ class ChargeNotifications {
 
   Future<bool> start() async {
     final notice = _pendingNotice;
+    final promptPermission = _pendingPromptPermission;
     _pendingNotice = null;
+    _pendingPromptPermission = true;
     if (!Platform.isAndroid) return false;
     try {
       if (!await Permission.notification.isGranted) {
-        if (_asked) return false;
+        if (!promptPermission || _asked) return false;
         _asked = true;
         if (!await Permission.notification.request().isGranted) return false;
       }
@@ -178,10 +181,14 @@ class ChargeNotifications {
     }
   }
 
-  Future<bool> startWatch(WatchNotice? notice) {
+  Future<bool> startWatch(WatchNotice? notice, {bool promptPermission = true}) {
     _pendingNotice = notice;
+    _pendingPromptPermission = promptPermission;
     return start().whenComplete(() {
-      if (identical(_pendingNotice, notice)) _pendingNotice = null;
+      if (identical(_pendingNotice, notice)) {
+        _pendingNotice = null;
+        _pendingPromptPermission = true;
+      }
     });
   }
 

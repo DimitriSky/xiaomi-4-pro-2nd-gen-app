@@ -23,6 +23,7 @@ class Peripheral implements Link {
   late SessionKeys keys;
   bool closed = false,
       locked = false,
+      riding = false,
       reject = false,
       injectUnsolicitedPush = false,
       dropFirstReadReply = false,
@@ -171,7 +172,7 @@ class Peripheral implements Link {
       }
       final value = switch ((desc.first, desc[1])) {
         (2, 2) => [locked ? 1 : 0],
-        (2, 7) => [0],
+        (2, 7) => [riding ? 1 : 0],
         (1, 2) => [battery],
         (1, 4) => hexBytes('00409c45'),
         (1, 5) => hexBytes('0000c8c2'),

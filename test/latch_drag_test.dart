@@ -18,29 +18,31 @@ void main() {
   });
   tearDown(() => progress.dispose());
 
-  Widget host(bool? locked, {bool wide = false}) => Appearance(
-    Finish.night2,
-    assets: assets,
-    child: MaterialApp(
-      home: Center(
-        child: SizedBox(
-          width: 344,
-          child: Latch(
-            locked: locked,
-            busy: false,
-            reading: false,
-            stage: null,
-            succeeded: true,
-            drag: progress,
-            wideHandle: wide,
-            onUnlock: () => unlocks++,
-            onLock: () => locks++,
-            onReconnect: () => fail('Unexpected reconnect'),
+  Widget host(bool? locked, {bool wide = false, bool fill = false}) =>
+      Appearance(
+        Finish.night2,
+        assets: assets,
+        child: MaterialApp(
+          home: Center(
+            child: SizedBox(
+              width: 344,
+              child: Latch(
+                locked: locked,
+                busy: false,
+                reading: false,
+                stage: null,
+                succeeded: true,
+                drag: progress,
+                wideHandle: wide,
+                fillUnlocked: fill,
+                onUnlock: () => unlocks++,
+                onLock: () => locks++,
+                onReconnect: () => fail('Unexpected reconnect'),
+              ),
+            ),
           ),
         ),
-      ),
-    ),
-  );
+      );
 
   // Start a real confirmation animation, then take the handle just before
   // its halo disappears. The control run uses the same path after it fades.
@@ -128,8 +130,9 @@ void main() {
         await tester.dragFrom(start, Offset(travel * .85, 24));
         await tester.pumpAndSettle();
         expect(unlocks, 1);
-        // A lost pointer-up also used to disable subsequent taps.
-        await tester.pumpWidget(host(false));
+        // A lost pointer-up also used to disable subsequent taps on the
+        // full-width lock button.
+        await tester.pumpWidget(host(false, fill: true));
         await tester.pumpAndSettle();
         await tester.tapAt(bar.center);
         await tester.pumpAndSettle();
@@ -187,10 +190,41 @@ void main() {
     await tester.pumpAndSettle();
     expect(locks, 0);
     expect(unlocks, 0);
-    await tester.tapAt(bar.center);
+    await tester.dragFrom(bar.center, const Offset(-145, 0));
     await tester.pumpAndSettle();
     expect(locks, 1);
   });
+
+  testWidgets(
+    'Unlocked slider ignores tap and nudges left unless fillUnlocked is on',
+    (tester) async {
+      final bar = await show(tester, locked: false, duringFlash: false);
+      final rightGrip = Offset(bar.right - 42, bar.center.dy);
+      await tester.tapAt(rightGrip);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 60));
+      expect(handle(tester), lessThan(1));
+      await tester.pumpAndSettle();
+      expect(locks, 0);
+      expect(handle(tester), closeTo(1, .001));
+
+      // Dragging left locks the unlocked slider.
+      await tester.dragFrom(
+        rightGrip,
+        Offset(-(bar.width - bar.height) * .85, 0),
+      );
+      await tester.pumpAndSettle();
+      expect(locks, 1);
+
+      // With fillUnlocked enabled, a simple tap locks immediately.
+      await tester.pumpWidget(host(true, fill: true));
+      await tester.pumpWidget(host(false, fill: true));
+      await tester.pumpAndSettle();
+      await tester.tapAt(bar.center);
+      await tester.pumpAndSettle();
+      expect(locks, 2);
+    },
+  );
 
   testWidgets('A swipe immediately after the hint tap takes over the handle', (
     tester,

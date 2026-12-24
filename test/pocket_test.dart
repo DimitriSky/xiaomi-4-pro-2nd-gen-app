@@ -272,7 +272,15 @@ void main() {
       await shoot(tester, 'pocket-demo-$wide-$fill');
       await tester.tap(latch);
       await tester.pumpAndSettle();
-      expect(d.data!.locked, isTrue);
+      if (fill) {
+        expect(d.data!.locked, isTrue);
+      } else {
+        expect(d.data!.locked, isFalse);
+        final lockStart = Offset(bar.right - 42, bar.center.dy);
+        await tester.dragFrom(lockStart, Offset(-bar.width * .78, 0));
+        await tester.pumpAndSettle();
+        expect(d.data!.locked, isTrue);
+      }
       expect(tester.takeException(), isNull);
     });
   }

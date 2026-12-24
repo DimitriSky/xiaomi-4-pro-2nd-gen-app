@@ -181,11 +181,11 @@ class LatchState extends State<Latch> with TickerProviderStateMixin {
       Tactile.click();
       return widget.onReconnect();
     }
-    if (widget.locked == false) {
+    if (filled) {
       Tactile.click(Pulse.firm);
       return _lock();
     }
-    // A tap must never unlock. Show the way instead.
+    // A tap must not lock or unlock a slider. Show the way instead.
     MagneticSound.touch.play();
     Pulse.tap.play();
     if (_nudge) return;
@@ -231,9 +231,9 @@ class LatchState extends State<Latch> with TickerProviderStateMixin {
           ? null
           : searching
           ? widget.onReconnect
-          : widget.locked!
-          ? null
-          : _lock,
+          : filled
+          ? _lock
+          : null,
       excludeSemantics: true,
       child: SizedBox(
         height: latchHeight(widget.wideHandle),
@@ -256,7 +256,7 @@ class LatchState extends State<Latch> with TickerProviderStateMixin {
                     ? .5
                     : resting
                     ? (_nudge ? .10 : _slide)
-                    : 1 - _slide;
+                    : 1 - (_nudge ? .10 : _slide);
                 final toWarm = _request == null
                     ? widget.locked != false
                     : _request == false;

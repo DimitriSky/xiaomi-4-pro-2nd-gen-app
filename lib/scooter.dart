@@ -252,6 +252,11 @@ Future<bool> lockState(Session session) async {
   return f.first == 1;
 }
 
+class _BackgroundMotorCancelled extends Trouble {
+  const _BackgroundMotorCancelled()
+    : super('Action cancelled while the app was in the background.');
+}
+
 // Read the current state on every action. Never invert a cached value.
 Future<bool> applyLock(
   Session session,
@@ -268,9 +273,7 @@ Future<bool> applyLock(
     );
   }
   if (!foreground()) {
-    throw const Trouble(
-      'Action cancelled while the app was in the background.',
-    );
+    throw const _BackgroundMotorCancelled();
   }
   writing();
   await session.setLocked(desired);
@@ -290,6 +293,7 @@ class Dashboard extends ChangeNotifier {
     List<Duration>? reconnectDelays,
     Duration? backgroundPollInterval,
     Duration? maxOutOfRangeDuration,
+    Duration? motorBackgroundGrace,
   }) : radio = radio ?? Radio(),
        notifications = notifications ?? ChargeNotifications(),
        appIcon = appIcon ?? AppIcon(),
@@ -299,7 +303,9 @@ class Dashboard extends ChangeNotifier {
        _backgroundPollInterval =
            backgroundPollInterval ?? const Duration(seconds: 15),
        _maxOutOfRangeDuration =
-           maxOutOfRangeDuration ?? const Duration(hours: 3) {
+           maxOutOfRangeDuration ?? const Duration(hours: 3),
+       _motorBackgroundGrace =
+           motorBackgroundGrace ?? _defaultMotorBackgroundGrace {
     this.notifications.attachDisconnectHandler(
       () => unawaited(disconnectFromNotification()),
     );
@@ -310,12 +316,14 @@ class Dashboard extends ChangeNotifier {
     Duration(seconds: 25),
     Duration(seconds: 45),
   ];
+  static const _defaultMotorBackgroundGrace = Duration(milliseconds: 1000);
   final ChargeNotifications notifications;
   final AppIcon appIcon;
   final DateTime Function() _clock;
   final List<Duration> _reconnectDelays;
   final Duration _backgroundPollInterval;
   final Duration _maxOutOfRangeDuration;
+  final Duration _motorBackgroundGrace;
   final appearance = ValueNotifier(Finish.night2);
   Preferences _preferences = const Preferences();
   Preferences get preferences => _preferences;
@@ -435,9 +443,14 @@ class Dashboard extends ChangeNotifier {
   bool _autoConnectExpired = false;
   bool _connecting = false;
   bool _connectingForeground = false;
+  bool _warmMotorInFlight = false;
+  bool _motorGraceExpired = false;
   bool _sessionLive = false;
   DateTime? autoConnectUntil;
-  Timer? _parkExpiryTimer, _autoConnectExpiryTimer, _reconnectTimer;
+  Timer? _parkExpiryTimer,
+      _autoConnectExpiryTimer,
+      _reconnectTimer,
+      _motorGraceTimer;
   int _reconnectAttempts = 0;
   int _watchSeq = 0;
   Future<void>? _startingWatch;
@@ -879,8 +892,13 @@ class Dashboard extends ChangeNotifier {
   Future<void> _prestartWatchForMotor(bool desired) async {
     if (monitoring || !foreground || _disposed || demo || !paired) return;
     final wanted =
-        (desired && preferences.stayConnectedWhenLocked) ||
-        (!desired && preferences.autoConnectInBackground && !_activelyCharging);
+        !_outOfRangeExpired &&
+        ((desired && preferences.stayConnectedWhenLocked) ||
+            (!desired &&
+                preferences.autoConnectInBackground &&
+                !_activelyCharging) ||
+            (_autoConnectWanted && !_activelyCharging) ||
+            _chargeWatchWanted);
     if (!wanted) return;
     if (_startingWatch != null) {
       await _startingWatch;
@@ -903,7 +921,10 @@ class Dashboard extends ChangeNotifier {
     final done = Completer<void>();
     _startingWatch = done.future;
     try {
-      final started = await notifications.startWatch(notice);
+      final started = await notifications.startWatch(
+        notice,
+        promptPermission: false,
+      );
       if (seq != _watchSeq || _disposed) {
         if (started) await notifications.stop();
         return;
@@ -966,7 +987,13 @@ class Dashboard extends ChangeNotifier {
   static const _grace = Duration(seconds: 5);
   Completer<void>? _readResume;
 
+  void _endMotorGrace() {
+    _motorGraceTimer?.cancel();
+    _motorGraceTimer = null;
+  }
+
   void _endGrace() {
+    _endMotorGrace();
     _backgroundRelease?.cancel();
     _backgroundRelease = null;
     _readResume?.complete();
@@ -976,6 +1003,7 @@ class Dashboard extends ChangeNotifier {
   Future<void>? _polling;
   Future<void> _closing = Future.value();
   Future<void> release() {
+    _warmMotorInFlight = false;
     _foregroundScan?.cancel();
     _endGrace();
     return _releaseLink();
@@ -1392,16 +1420,29 @@ class Dashboard extends ChangeNotifier {
       _backgroundRelease = Timer(_grace, () {
         token.cancel();
         _endGrace();
-        if (!monitoring) unawaited(_releaseLink());
+        if (!monitoring && _startingWatch == null) unawaited(_releaseLink());
+      });
+    } else if (busy && _warmMotorInFlight && !_motorGraceExpired) {
+      // Allow an already-warm foreground-initiated motor gesture a short
+      // capped grace window to complete pre-write checks and send setLocked
+      // when the user immediately swipes Home.
+      final token = _foregroundScan;
+      _endMotorGrace();
+      _motorGraceTimer = Timer(_motorBackgroundGrace, () {
+        _motorGraceTimer = null;
+        _motorGraceExpired = true;
+        token?.cancel();
       });
     } else if (busy || _warm == null) {
-      // A motor command or key setup must never resume after an app switch.
+      // A cold motor command or key setup must never resume after an app switch.
       _foregroundScan?.cancel();
-      if (!monitoring) unawaited(release());
+      if (!monitoring && _startingWatch == null) unawaited(release());
     } else {
       // No motor operations or polling during a brief task switch. A longer
       // absence releases the scooter's single BLE slot to other clients.
-      _backgroundRelease = Timer(_grace, release);
+      _backgroundRelease = Timer(_grace, () {
+        if (!monitoring && _startingWatch == null) unawaited(release());
+      });
     }
   }
 
@@ -1543,8 +1584,18 @@ class Dashboard extends ChangeNotifier {
     // Only a read of an already paired scooter can span a background event.
     // Key replacement and motor requests retain their original generation.
     final readOnly = desired == null && setup == null;
+    final warmCandidate =
+        desired != null &&
+        setup == null &&
+        !forceReconnect &&
+        _warm != null &&
+        device != null &&
+        _reconnecting == null;
     final token = _foregroundScan = ScanToken();
     if (readOnly) _readDone = Completer<void>();
+    _warmMotorInFlight = warmCandidate;
+    _motorGraceExpired = false;
+    _endMotorGrace();
     bool canKeepReadInBackground() =>
         readOnly &&
         _connectingForeground &&
@@ -1557,6 +1608,15 @@ class Dashboard extends ChangeNotifier {
         !_disposed &&
         foreground &&
         (readOnly || _generation == generation);
+    bool canWriteMotor() =>
+        active() ||
+        (_warmMotorInFlight &&
+            !_motorGraceExpired &&
+            !token.cancelled &&
+            !_disposed &&
+            !_userDisconnected &&
+            !_forgetting &&
+            (foreground || _motorGraceTimer?.isActive == true));
     Future<bool> canContinue() async {
       if (canKeepReadInBackground()) return true;
       if (readOnly && !foreground) await _readResume?.future;
@@ -1564,13 +1624,24 @@ class Dashboard extends ChangeNotifier {
     }
 
     Link? link;
-    bool sent = false, fetchStats = false;
+    Session? warmSession;
+    bool sent = false,
+        reused = false,
+        fetchStats = false,
+        motorCompleted = false,
+        prestartedWatch = false;
     final elapsed = Stopwatch()..start();
     bleTiming('begin ${desired == null ? 'refresh' : 'motor'}');
     error = null;
     try {
       _pollTimer?.cancel();
-      if (readOnly &&
+      if (desired != null) {
+        _stage('Checking motor…');
+        if (warmCandidate && !monitoring) {
+          prestartedWatch = true;
+          unawaited(_prestartWatchForMotor(desired));
+        }
+      } else if (readOnly &&
           preferences.autoConnectInBackground &&
           !_activelyCharging) {
         _stage('Checking connection…');
@@ -1580,24 +1651,34 @@ class Dashboard extends ChangeNotifier {
         await _syncWatch(canStart: true);
         if (!await canContinue()) return;
       }
-      if (desired != null && !monitoring) {
-        _stage('Checking motor…');
-        await _prestartWatchForMotor(desired);
-        if (!active()) {
-          if (!_shouldKeepAlive) _stopMonitoring();
-          return;
-        }
-      }
       if (_reconnecting != null) {
         _stage('Checking connection…');
         await _reconnecting;
-        if (!await canContinue()) return;
+        if (desired != null) {
+          if (!canWriteMotor()) {
+            if (token.cancelled && !_userDisconnected && !_forgetting) {
+              throw const _BackgroundMotorCancelled();
+            }
+            return;
+          }
+        } else if (!await canContinue()) {
+          return;
+        }
         error = null;
       }
       if (_polling != null) {
-        _stage('Checking connection…');
+        if (desired == null) _stage('Checking connection…');
         await _polling;
-        if (!await canContinue()) return;
+        if (desired != null) {
+          if (!canWriteMotor()) {
+            if (token.cancelled && !_userDisconnected && !_forgetting) {
+              throw const _BackgroundMotorCancelled();
+            }
+            return;
+          }
+        } else if (!await canContinue()) {
+          return;
+        }
         error = null;
       }
 
@@ -1679,14 +1760,20 @@ class Dashboard extends ChangeNotifier {
       late Session session;
       late String id;
       String? resolvedMac;
-      var reused = false;
       if (canReuse) {
         _warm = null;
         session = cached;
+        warmSession = cached;
         id = device!;
         link = session.link;
         reused = true;
       } else {
+        _warmMotorInFlight = false;
+        _endMotorGrace();
+        if (desired != null && !active()) {
+          token.cancel();
+          throw const ScanCancelled();
+        }
         final fresh = await openFresh();
         session = fresh.session;
         id = fresh.id;
@@ -1696,36 +1783,46 @@ class Dashboard extends ChangeNotifier {
       Future<void> executeOn(Session activeSession) async {
         _stage('Checking motor…');
         if (desired != null) {
+          if (!reused && !monitoring && foreground) {
+            prestartedWatch = true;
+            unawaited(_prestartWatchForMotor(desired));
+          }
           final locked = await applyLock(
             activeSession,
             desired,
-            foreground: active,
+            foreground: canWriteMotor,
             writing: () {
               sent = true;
+              _endMotorGrace();
               _stage(desired ? 'Locking motor…' : 'Unlocking motor…');
             },
           );
-          if (token.cancelled && (_userDisconnected || _disposed)) return;
-          final keepAfterWrite =
-              active() ||
-              (!_disposed &&
-                  !_userDisconnected &&
-                  monitoring &&
-                  ((desired && preferences.stayConnectedWhenLocked) ||
-                      (!desired &&
-                          preferences.autoConnectInBackground &&
-                          !_activelyCharging) ||
-                      _shouldKeepAlive));
-          if (keepAfterWrite) {
-            _warm = activeSession;
-            link = null;
-          }
+          motorCompleted = true;
           data = (
             locked: locked,
             battery: data?.battery,
             range: data?.range,
             total: data?.total,
           );
+          if (_startingWatch != null) await _startingWatch;
+          if (token.cancelled && (_userDisconnected || _disposed)) return;
+          final keepAfterWrite =
+              !_disposed &&
+              !_userDisconnected &&
+              !_forgetting &&
+              (foreground ||
+                  (monitoring &&
+                      !_outOfRangeExpired &&
+                      ((locked && preferences.stayConnectedWhenLocked) ||
+                          (!locked &&
+                              preferences.autoConnectInBackground &&
+                              !_activelyCharging) ||
+                          (_autoConnectWanted && !_activelyCharging) ||
+                          _chargeWatchWanted)));
+          if (keepAfterWrite) {
+            _warm = activeSession;
+            link = null;
+          }
         } else {
           final locked = await lockState(activeSession);
           if (!await canContinue()) return;
@@ -1771,6 +1868,10 @@ class Dashboard extends ChangeNotifier {
             (e is TimeoutException ||
                 e is PlatformException ||
                 e is LinkLost)) {
+          reused = false;
+          warmSession = null;
+          _warmMotorInFlight = false;
+          _endMotorGrace();
           bleTiming('retry ${e.runtimeType} ${elapsed.elapsedMilliseconds}ms');
           try {
             await link?.close();
@@ -1787,7 +1888,10 @@ class Dashboard extends ChangeNotifier {
       }
       if (_disposed ||
           _userDisconnected ||
-          (!active() && !sent && !canKeepReadInBackground())) {
+          (!active() &&
+              !sent &&
+              !motorCompleted &&
+              !canKeepReadInBackground())) {
         return;
       }
       if (!reused && !_sessionLive) {
@@ -1799,7 +1903,7 @@ class Dashboard extends ChangeNotifier {
       _reconnectAttempts = 0;
       _outOfRangeSince = null;
       if (!reused) _parkExpired = false;
-      if (sent && active()) _motorSound(data!.locked);
+      if (sent) _motorSound(data!.locked);
       bleTiming('verified ${elapsed.elapsedMilliseconds}ms');
       updated = _now();
       await _widget(data!.locked);
@@ -1813,20 +1917,32 @@ class Dashboard extends ChangeNotifier {
             _armAutoConnectTimer(reset: true);
           }
         }
-        await _syncWatch(canStart: active());
-        unawaited(HapticFeedback.mediumImpact());
+        await _syncWatch(canStart: foreground && !_disposed);
+        if (foreground) unawaited(HapticFeedback.mediumImpact());
       } else if (_warm != null) {
-        await _syncWatch(canStart: active());
+        await _syncWatch(canStart: foreground && !_disposed);
       }
     } catch (e) {
       if (_disposed || _userDisconnected || _forgetting) return;
-      if (!sent && token.cancelled) {
+      if (!sent && (token.cancelled || e is _BackgroundMotorCancelled)) {
+        if (reused &&
+            _warmMotorInFlight &&
+            e is _BackgroundMotorCancelled &&
+            warmSession != null &&
+            identical(link, warmSession.link)) {
+          _warm = warmSession;
+          link = null;
+        }
         if (!_shouldKeepAlive) _stopMonitoring();
         if (!readOnly) error = 'Action interrupted. Try again.';
         return;
       }
       if (!sent &&
-          readOnly &&
+          (readOnly ||
+              (!foreground &&
+                  (e is TimeoutException ||
+                      e is PlatformException ||
+                      e is LinkLost))) &&
           monitoring &&
           _shouldKeepAlive &&
           (_sessionLive || _autoConnectWanted)) {
@@ -1860,9 +1976,21 @@ class Dashboard extends ChangeNotifier {
         }
       }
     } finally {
+      _warmMotorInFlight = false;
+      _endMotorGrace();
       try {
         await link?.close();
       } finally {
+        if (!_disposed && prestartedWatch) {
+          if (!_shouldKeepAlive || _userDisconnected) {
+            _stopMonitoring();
+          } else if (!sent && !motorCompleted) {
+            if (_startingWatch != null) await _startingWatch;
+            if (!_disposed && monitoring) {
+              await _syncWatch(canStart: false);
+            }
+          }
+        }
         final keepInBg = canKeepReadInBackground();
         _foregroundScan = null;
         _connectingForeground = false;
@@ -1870,10 +1998,21 @@ class Dashboard extends ChangeNotifier {
         _readDone = null;
         readingStatus = false;
         _stage(null);
-        if (fetchStats && (active() || keepInBg)) {
+        if (fetchStats &&
+            ((foreground && !_disposed && !_userDisconnected) || keepInBg)) {
           await _startPoll(telemetry: true);
         } else if (_warm != null) {
-          _schedulePoll(afterWrite: sent);
+          if (!foreground && !monitoring) {
+            if (_backgroundRelease?.isActive != true) {
+              _backgroundRelease = Timer(_grace, () {
+                if (!monitoring && _startingWatch == null) {
+                  unawaited(release());
+                }
+              });
+            }
+          } else {
+            _schedulePoll(afterWrite: sent);
+          }
         } else if (!foreground &&
             monitoring &&
             _shouldKeepAlive &&

@@ -103,7 +103,17 @@ void main() {
       await tester.pumpAndSettle();
       expect(d.data!.locked, isFalse);
       await shoot(tester, 'steel-$name-unlocked');
-      await tester.tapAt(bar.center);
+      if (fill) {
+        await tester.tapAt(bar.center);
+      } else {
+        await tester.tapAt(bar.center);
+        await tester.pumpAndSettle();
+        expect(d.data!.locked, isFalse);
+        await tester.dragFrom(
+          Offset(bar.right - 42, bar.center.dy),
+          Offset(-travel * .95, 0),
+        );
+      }
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 150));
       await shoot(tester, 'steel-$name-locking');

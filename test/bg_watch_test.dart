@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart' hide Radio;
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:scooter_key/appearance.dart';
 import 'package:scooter_key/bluetooth.dart';
@@ -15,11 +16,13 @@ import 'theme_helpers.dart' show prepareTheme;
 
 class WatchTestNotifications extends ChargeNotifications {
   bool running = false;
+  bool allowStart = true;
   int starts = 0;
   int stops = 0;
   final notices = <WatchNotice>[];
   final alerts = <int>[];
   final surviveRecentsCalls = <bool>[];
+  final promptPermissionCalls = <bool>[];
   Duration startDelay = Duration.zero;
   void Function()? _handler;
 
@@ -39,11 +42,16 @@ class WatchTestNotifications extends ChargeNotifications {
   Future<bool> start() => startWatch(null);
 
   @override
-  Future<bool> startWatch(WatchNotice? notice) async {
+  Future<bool> startWatch(
+    WatchNotice? notice, {
+    bool promptPermission = true,
+  }) async {
     starts++;
+    promptPermissionCalls.add(promptPermission);
     if (startDelay > Duration.zero) {
       await Future<void>.delayed(startDelay);
     }
+    if (!allowStart) return false;
     running = true;
     if (notice != null) notices.add(notice);
     return true;
@@ -64,6 +72,47 @@ class WatchTestNotifications extends ChargeNotifications {
   Future<void> alert(int level) async {
     alerts.add(level);
   }
+}
+
+class ControlledPeripheral extends Peripheral {
+  Duration preWriteReadDelay = Duration.zero;
+  void Function(int readTransfers)? onPreWriteRead;
+  void Function()? onPostWriteRead;
+
+  @override
+  Future<List<int>> receive(int ch, Duration timeout) async {
+    if (ch == Session.rx &&
+        queues[ch]?.isNotEmpty == true &&
+        queues[ch]!.first.first == 1) {
+      if (writes == 0) {
+        onPreWriteRead?.call(readTransfers);
+        if (preWriteReadDelay > Duration.zero) {
+          await Future<void>.delayed(preWriteReadDelay);
+        }
+      } else {
+        onPostWriteRead?.call();
+      }
+    }
+    return super.receive(ch, timeout);
+  }
+}
+
+List<String> _spyMotorSounds() {
+  final sounds = <String>[];
+  const channel = MethodChannel('scooter/feedback');
+  TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+      .setMockMethodCallHandler(channel, (call) async {
+        if (call.method == 'sound') {
+          final args = call.arguments as Map<Object?, Object?>;
+          sounds.add(args['kind'] as String);
+        }
+        return null;
+      });
+  addTearDown(() {
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, null);
+  });
+  return sounds;
 }
 
 class ScriptedRadio extends Radio {
@@ -1543,6 +1592,525 @@ void main() {
         expect(n.notices.last.status, 'connected');
         await d.release();
       }
+    },
+  );
+
+  testWidgets(
+    'Lock + immediate minimize before writing() with slow FGS start locks, plays sound, and keeps FGS/BLE alive without disconnect',
+    (tester) async {
+      final sounds = _spyMotorSounds();
+      final p1 = ControlledPeripheral()
+        ..locked = false
+        ..charging = false
+        ..battery = 80;
+      final radio = ScriptedRadio(peripherals: [p1]);
+      final n = WatchTestNotifications();
+      final d = Dashboard(
+        radio: radio,
+        notifications: n,
+        vault: _vault(
+          stayConnected: true,
+          minutes: 30,
+          alerts: false,
+          autoConnect: false,
+        ),
+        reconnectDelays: const [Duration(milliseconds: 80)],
+        backgroundPollInterval: const Duration(seconds: 30),
+      )..select = (_) async => null;
+
+      await _start(tester, d);
+      expect(d.monitoring, isFalse);
+      expect(n.running, isFalse);
+
+      // Slow FGS startup + realistic BLE pre-write read latency.
+      n.startDelay = const Duration(milliseconds: 180);
+      p1.preWriteReadDelay = const Duration(milliseconds: 80);
+      var minimized = false;
+      var fgsStillStartingWhenBleReadRan = false;
+      p1.onPreWriteRead = (_) {
+        if (!minimized) {
+          minimized = true;
+          fgsStillStartingWhenBleReadRan = !n.running;
+          d.background();
+        }
+      };
+
+      final locking = d.run(desired: true);
+      await _drain(tester, ticks: 12);
+      await locking;
+
+      expect(minimized, isTrue);
+      expect(fgsStillStartingWhenBleReadRan, isTrue);
+      expect(n.promptPermissionCalls, contains(false));
+      expect(d.data?.locked, isTrue);
+      expect(p1.writes, 1);
+      expect(sounds, ['lock']);
+      expect(p1.closed, isFalse);
+      expect(radio.connects, 1);
+      expect(radio.bgScans, 0);
+      expect(d.monitoring, isTrue);
+      expect(d.lockWatchActive, isTrue);
+      expect(n.running, isTrue);
+      expect(n.notices.last.title, 'Scooter locked · Ready');
+      await d.release();
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.android),
+  );
+
+  testWidgets(
+    'Unlock + immediate minimize before writing() unlocks, plays sound, and cleanly closes link when no watch remains',
+    (tester) async {
+      for (final autoConnect in [true, false]) {
+        final sounds = _spyMotorSounds();
+        final p1 = ControlledPeripheral()
+          ..locked = true
+          ..charging = false
+          ..battery = 80;
+        final radio = ScriptedRadio(peripherals: [p1]);
+        final n = WatchTestNotifications();
+        final d = Dashboard(
+          radio: radio,
+          notifications: n,
+          vault: _vault(
+            stayConnected: true,
+            minutes: 30,
+            alerts: false,
+            autoConnect: autoConnect,
+            autoConnectMinutes: 60,
+          ),
+          reconnectDelays: const [Duration(milliseconds: 80)],
+          backgroundPollInterval: const Duration(seconds: 30),
+        )..select = (_) async => null;
+
+        await _start(tester, d);
+        expect(d.monitoring, isTrue);
+        expect(d.data?.locked, isTrue);
+
+        p1.preWriteReadDelay = const Duration(milliseconds: 80);
+        var minimized = false;
+        p1.onPreWriteRead = (_) {
+          if (!minimized) {
+            minimized = true;
+            d.background();
+          }
+        };
+
+        final unlocking = d.run(desired: false);
+        await _drain(tester, ticks: 12);
+        await unlocking;
+
+        expect(minimized, isTrue);
+        expect(d.data?.locked, isFalse);
+        expect(p1.writes, 1);
+        expect(sounds, ['unlock']);
+        expect(radio.connects, 1);
+        expect(radio.bgScans, 0);
+        if (autoConnect) {
+          expect(p1.closed, isFalse);
+          expect(d.monitoring, isTrue);
+          expect(d.autoConnectActive, isTrue);
+          expect(n.notices.last.locked, isFalse);
+        } else {
+          expect(d.monitoring, isFalse);
+          expect(n.running, isFalse);
+          expect(p1.closed, isTrue);
+        }
+        await d.release();
+      }
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.android),
+  );
+
+  testWidgets(
+    'minimizing between setLocked and confirmation readback still plays lock and unlock sounds',
+    (tester) async {
+      final sounds = _spyMotorSounds();
+      final p1 = ControlledPeripheral()
+        ..locked = false
+        ..charging = false
+        ..battery = 80;
+      final radio = ScriptedRadio(peripherals: [p1]);
+      final n = WatchTestNotifications();
+      final d = Dashboard(
+        radio: radio,
+        notifications: n,
+        vault: _vault(stayConnected: false, alerts: false, autoConnect: false),
+        backgroundPollInterval: const Duration(seconds: 30),
+      )..select = (_) async => null;
+
+      await _start(tester, d);
+      var minimized = false;
+      p1.onPostWriteRead = () {
+        if (!minimized) {
+          minimized = true;
+          d.background();
+        }
+      };
+
+      final locking = d.run(desired: true);
+      await _drain(tester, ticks: 8);
+      await locking;
+
+      expect(minimized, isTrue);
+      expect(d.data?.locked, isTrue);
+      expect(sounds, ['lock']);
+      expect(p1.closed, isTrue);
+
+      // Reconnect in foreground, then unlock and minimize during confirmation readback.
+      final p2 = ControlledPeripheral()
+        ..locked = true
+        ..charging = false
+        ..battery = 80;
+      radio.peripherals.add(p2);
+      d.resume();
+      final resumed = d.checkOnResume();
+      await _drain(tester, ticks: 12);
+      await resumed;
+
+      var minimizedUnlock = false;
+      p2.onPostWriteRead = () {
+        if (!minimizedUnlock) {
+          minimizedUnlock = true;
+          d.background();
+        }
+      };
+
+      final unlocking = d.run(desired: false);
+      await _drain(tester, ticks: 8);
+      await unlocking;
+
+      expect(minimizedUnlock, isTrue);
+      expect(d.data?.locked, isFalse);
+      expect(sounds, ['lock', 'unlock']);
+      expect(p2.closed, isTrue);
+      await d.release();
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.android),
+  );
+
+  testWidgets(
+    'warm motor background grace expiry aborts write and preserves healthy warm link without reconnect',
+    (tester) async {
+      final sounds = _spyMotorSounds();
+      final p1 = ControlledPeripheral()
+        ..locked = true
+        ..charging = false
+        ..battery = 80;
+      final radio = ScriptedRadio(peripherals: [p1]);
+      final n = WatchTestNotifications();
+      final d = Dashboard(
+        radio: radio,
+        notifications: n,
+        vault: _vault(
+          stayConnected: true,
+          minutes: 30,
+          alerts: false,
+          autoConnect: false,
+        ),
+        backgroundPollInterval: const Duration(seconds: 30),
+      )..select = (_) async => null;
+
+      await _start(tester, d);
+      expect(d.monitoring, isTrue);
+      expect(d.data?.locked, isTrue);
+
+      // Two pre-write reads at 600ms each = 1200ms > 1000ms grace, while each
+      // individual read stays under Session.read's 1100ms timeout.
+      p1.preWriteReadDelay = const Duration(milliseconds: 600);
+      final unlocking = d.run(desired: false);
+      d.background();
+      await tester.pump(const Duration(milliseconds: 1500));
+      await _drain(tester, ticks: 4);
+      await unlocking;
+
+      expect(p1.writes, 0);
+      expect(d.data?.locked, isTrue);
+      expect(sounds, isEmpty);
+      expect(d.error, contains('interrupted'));
+      expect(p1.closed, isFalse);
+      expect(radio.connects, 1);
+      expect(radio.bgScans, 0);
+      expect(d.watchPhase, WatchPhase.connected);
+
+      // Resuming immediately uses the same restored warm link.
+      d.resume();
+      p1.preWriteReadDelay = Duration.zero;
+      final retry = d.run(desired: false);
+      await _drain(tester, ticks: 8);
+      await retry;
+
+      expect(radio.connects, 1);
+      expect(p1.writes, 1);
+      expect(d.data?.locked, isFalse);
+      expect(sounds, ['unlock']);
+      await d.release();
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.android),
+  );
+
+  testWidgets(
+    'cold motor session and warm-to-cold retry remain strictly foreground-only',
+    (tester) async {
+      // Part A: Cold session (_warm == null).
+      final p1 = ControlledPeripheral()
+        ..locked = false
+        ..charging = false
+        ..battery = 80;
+      final holdConnect = Completer<void>();
+      final connectStarted = Completer<void>();
+      final radio = ScriptedRadio(peripherals: [p1]);
+      final n = WatchTestNotifications();
+      final d = Dashboard(
+        radio: radio,
+        notifications: n,
+        vault: _vault(
+          stayConnected: true,
+          minutes: 30,
+          alerts: false,
+          autoConnect: false,
+        ),
+        backgroundPollInterval: const Duration(seconds: 30),
+      )..select = (_) async => null;
+
+      await _start(tester, d);
+      await d.release();
+      expect(d.monitoring, isFalse);
+
+      radio.connectStarted = connectStarted;
+      radio.holdConnect = holdConnect;
+      final coldLock = d.run(desired: true);
+      await tester.pump(const Duration(milliseconds: 50));
+      await connectStarted.future;
+      d.background();
+      holdConnect.complete();
+      radio.holdConnect = null;
+      await _drain(tester, ticks: 8);
+      await coldLock;
+
+      expect(p1.writes, 0);
+      expect(d.monitoring, isFalse);
+      expect(n.running, isFalse);
+
+      // Part B: Warm-to-cold retry when warm link is dead.
+      final pWarm = ControlledPeripheral()
+        ..locked = false
+        ..charging = false
+        ..battery = 80;
+      final pRetry = ControlledPeripheral()
+        ..locked = false
+        ..charging = false
+        ..battery = 80;
+      final radio2 = ScriptedRadio(peripherals: [pWarm, pRetry]);
+      final n2 = WatchTestNotifications();
+      final d2 = Dashboard(
+        radio: radio2,
+        notifications: n2,
+        vault: _vault(
+          stayConnected: true,
+          minutes: 30,
+          alerts: false,
+          autoConnect: false,
+        ),
+        backgroundPollInterval: const Duration(seconds: 30),
+      )..select = (_) async => null;
+
+      await _start(tester, d2);
+      pWarm.closed = true;
+      final retryStarted = Completer<void>();
+      final holdRetry = Completer<void>();
+      radio2.connectStarted = retryStarted;
+      radio2.holdConnect = holdRetry;
+
+      final retryLock = d2.run(desired: true);
+      await tester.pump(const Duration(milliseconds: 50));
+      await retryStarted.future;
+      d2.background();
+      holdRetry.complete();
+      radio2.holdConnect = null;
+      await _drain(tester, ticks: 8);
+      await retryLock;
+
+      expect(pRetry.writes, 0);
+      expect(d2.error, contains('interrupted'));
+      expect(d2.monitoring, isFalse);
+      expect(n2.running, isFalse);
+      await d2.release();
+    },
+  );
+
+  testWidgets(
+    'FGS Locking scooter notice never leaks on early failure or denied notification permission',
+    (tester) async {
+      // Part A: Denied notification permission (allowStart = false).
+      final sounds = _spyMotorSounds();
+      final p1 = ControlledPeripheral()
+        ..locked = false
+        ..charging = false
+        ..battery = 80;
+      final radio = ScriptedRadio(peripherals: [p1]);
+      final n = WatchTestNotifications()..allowStart = false;
+      final d = Dashboard(
+        radio: radio,
+        notifications: n,
+        vault: _vault(
+          stayConnected: true,
+          minutes: 30,
+          alerts: false,
+          autoConnect: false,
+        ),
+        backgroundPollInterval: const Duration(seconds: 30),
+      )..select = (_) async => null;
+
+      await _start(tester, d);
+      p1.preWriteReadDelay = const Duration(milliseconds: 60);
+      var minimized = false;
+      p1.onPreWriteRead = (_) {
+        if (!minimized) {
+          minimized = true;
+          d.background();
+        }
+      };
+
+      final locking = d.run(desired: true);
+      await _drain(tester, ticks: 8);
+      await locking;
+
+      expect(p1.writes, 1);
+      expect(sounds, ['lock']);
+      expect(d.monitoring, isFalse);
+      expect(n.running, isFalse);
+      expect(p1.closed, isTrue);
+      await d.release();
+
+      // Part B: Early failure (Field.riding != 0) while FGS pre-start is in flight.
+      final p2 = ControlledPeripheral()
+        ..locked = false
+        ..riding = true
+        ..charging = false
+        ..battery = 80;
+      final radio2 = ScriptedRadio(peripherals: [p2]);
+      final n2 = WatchTestNotifications()
+        ..allowStart = true
+        ..startDelay = const Duration(milliseconds: 100);
+      final d2 = Dashboard(
+        radio: radio2,
+        notifications: n2,
+        vault: _vault(
+          stayConnected: true,
+          minutes: 30,
+          alerts: false,
+          autoConnect: false,
+        ),
+        backgroundPollInterval: const Duration(seconds: 30),
+      )..select = (_) async => null;
+
+      await _start(tester, d2);
+      final failedLock = d2.run(desired: true);
+      await tester.pump(const Duration(milliseconds: 150));
+      await _drain(tester, ticks: 4);
+      await failedLock;
+
+      expect(p2.writes, 0);
+      expect(d2.monitoring, isFalse);
+      expect(n2.running, isFalse);
+      await d2.release();
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.android),
+  );
+
+  testWidgets(
+    'quick swipe-and-return within motor grace completes lock and keeps warm link alive in foreground',
+    (tester) async {
+      final sounds = _spyMotorSounds();
+      final p1 = ControlledPeripheral()
+        ..locked = false
+        ..charging = false
+        ..battery = 80;
+      final radio = ScriptedRadio(peripherals: [p1]);
+      final n = WatchTestNotifications();
+      final d = Dashboard(
+        radio: radio,
+        notifications: n,
+        vault: _vault(stayConnected: false, alerts: false, autoConnect: false),
+        backgroundPollInterval: const Duration(seconds: 30),
+      )..select = (_) async => null;
+
+      await _start(tester, d);
+      p1.preWriteReadDelay = const Duration(milliseconds: 120);
+
+      final locking = d.run(desired: true);
+      await tester.pump(const Duration(milliseconds: 40));
+      d.background();
+      await tester.pump(const Duration(milliseconds: 50));
+      d.resume();
+      await _drain(tester, ticks: 8);
+      await locking;
+
+      expect(d.data?.locked, isTrue);
+      expect(p1.writes, 1);
+      expect(sounds, ['lock']);
+      expect(p1.closed, isFalse);
+      await d.release();
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.android),
+  );
+
+  testWidgets(
+    'warm BLE link drop during motor background grace preserves active lock watch and auto-reconnects read-only',
+    (tester) async {
+      final p1 = ControlledPeripheral()
+        ..locked = true
+        ..charging = false
+        ..battery = 80;
+      final p2 = ControlledPeripheral()
+        ..locked = true
+        ..charging = false
+        ..battery = 79;
+      final radio = ScriptedRadio(peripherals: [p1, p2]);
+      final n = WatchTestNotifications();
+      final d = Dashboard(
+        radio: radio,
+        notifications: n,
+        vault: _vault(
+          stayConnected: true,
+          minutes: 30,
+          alerts: false,
+          autoConnect: false,
+        ),
+        reconnectDelays: const [Duration(milliseconds: 80)],
+        backgroundPollInterval: const Duration(seconds: 30),
+      )..select = (_) async => null;
+
+      await _start(tester, d);
+      expect(d.monitoring, isTrue);
+      expect(d.lockWatchActive, isTrue);
+
+      p1.preWriteReadDelay = const Duration(milliseconds: 80);
+      var dropped = false;
+      p1.onPreWriteRead = (_) {
+        if (!dropped) {
+          dropped = true;
+          d.background();
+          unawaited(p1.close());
+        }
+      };
+
+      final unlocking = d.run(desired: false);
+      await _drain(tester, ticks: 14);
+      await unlocking;
+
+      expect(dropped, isTrue);
+      expect(p1.writes, 0);
+      expect(p2.writes, 0);
+      expect(d.monitoring, isTrue);
+      expect(d.lockWatchActive, isTrue);
+      expect(n.running, isTrue);
+      expect(radio.bgScans, greaterThanOrEqualTo(1));
+      expect(radio.connects, 2);
+      expect(d.watchPhase, WatchPhase.connected);
+      expect(d.data?.locked, isTrue);
+      expect(d.data?.battery, 79);
+      await d.release();
     },
   );
 }

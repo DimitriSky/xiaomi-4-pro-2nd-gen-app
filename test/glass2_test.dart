@@ -204,6 +204,13 @@ void main() {
 
     await tester.tapAt(bar.center);
     await tester.pumpAndSettle();
+    expect(d.data!.locked, isFalse);
+
+    await tester.dragFrom(
+      Offset(bar.right - 42, bar.center.dy),
+      Offset(-travel * .9, 0),
+    );
+    await tester.pumpAndSettle();
     expect(d.data!.locked, isTrue);
     expect(stage(tester).power, 0);
     expect(stage(tester).ignition, 0);
@@ -463,7 +470,10 @@ void main() {
     expect(radio.peripheral.writes, 1);
     expect(stage(tester).power, 1);
 
-    await tester.tapAt(bar.center);
+    await tester.dragFrom(
+      Offset(bar.right - 42, bar.center.dy),
+      Offset(-(bar.width - bar.height), 0),
+    );
     await tester.pumpAndSettle();
     expect(d.data?.locked, isTrue);
     expect(radio.peripheral.writes, 2);
@@ -512,7 +522,10 @@ void main() {
         messenger.setMockMethodCallHandler(feedback, null);
         messenger.setMockMethodCallHandler(SystemChannels.platform, null);
       });
-      await open(tester, settings: night);
+      await open(
+        tester,
+        settings: '{"finish":"night2","look":2,"fillUnlocked":true}',
+      );
       await demo(tester);
       final bar = tester.getRect(latch());
       sounds.clear();
@@ -685,12 +698,21 @@ void main() {
       await shoot(tester, 'v2-$name-unlocked');
 
       // Swiping the large button does nothing. One tap locks.
+      // On the slider, a tap does nothing and dragging left locks.
       if (fill) {
         await tester.dragFrom(bar.center, Offset(-travel, 0));
         await tester.pumpAndSettle();
         expect(d.data!.locked, isFalse);
+        await tester.tapAt(Offset(bar.left + 40, bar.center.dy));
+      } else {
+        await tester.tapAt(Offset(bar.left + 40, bar.center.dy));
+        await tester.pumpAndSettle();
+        expect(d.data!.locked, isFalse);
+        await tester.dragFrom(
+          Offset(bar.right - handle * .85, bar.center.dy),
+          Offset(-travel * .8, 0),
+        );
       }
-      await tester.tapAt(Offset(bar.left + 40, bar.center.dy));
       await tester.pump();
       for (var i = 0; i < 5; i++) {
         await tester.pump(const Duration(milliseconds: 24));

@@ -150,7 +150,17 @@ void main() {
       await shoot(tester, 'clay-demo-$wide-$fill');
       await tester.tapAt(bar.center);
       await tester.pumpAndSettle();
-      expect(d.data!.locked, isTrue);
+      if (fill) {
+        expect(d.data!.locked, isTrue);
+      } else {
+        expect(d.data!.locked, isFalse);
+        await tester.dragFrom(
+          Offset(bar.right - 42, bar.center.dy),
+          Offset(-bar.width * .78, 0),
+        );
+        await tester.pumpAndSettle();
+        expect(d.data!.locked, isTrue);
+      }
       expect(tone(tester), 0);
       expect(tester.takeException(), isNull);
     });
