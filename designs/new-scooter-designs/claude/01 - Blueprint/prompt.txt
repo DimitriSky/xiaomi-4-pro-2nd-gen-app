@@ -1,0 +1,16 @@
+Use your built-in image_gen tool (imagegen skill) to create ONE high-fidelity UI mockup image. Do not write code, SVG or HTML. The attached screenshot is a reference for two things only: the content of the screen and the real proportions of the scooter (long straight stem leaning slightly back, thin flat deck, small wheels with fenders, big gap under the handlebar, facing right). Do NOT copy its glass look, colours or layout: this is a new visual theme and must be clearly different.
+
+Canvas: landscape 3:2. Two full mobile app screens side by side on a plain neutral background, each a tall portrait screen (about 9:19.5) with rounded corners, flat and straight-on, no phone body, no hands, no perspective, no captions outside the screens. Left screen = scooter locked, right screen = same theme, scooter unlocked. Both must fit completely.
+
+Content on each screen, spelled exactly, nothing else:
+- top left: small scooter mark and "ScooterKey"; top right: one refresh icon button and one settings icon button
+- status: left screen "Locked", right screen "Unlocked"; small line "Checked 6:41 AM"
+- hero: the scooter, large
+- range "19.1" with small "km"; battery "84%"; odometer "6241"
+- bottom, thumb reach: one large control. Left screen: a slide control with its handle resting at the left, a closed padlock on the handle and the text "Slide to unlock". Right screen: handle at the right, open padlock, text "Lock motor".
+Craft: real shipping-quality mobile UI, one confident idea, generous spacing, crisp legible type, strong contrast, exact spelling, comfortable touch sizes. No extra widgets, menus, tab bars, maps, charts, logos, watermarks or lorem ipsum.
+
+After generating, look at the result. If text is misspelled, a screen is cut off or the scooter is malformed, regenerate once with a targeted fix. Then copy the final PNG to ./result.png in the current directory and stop. Reply with one line.
+
+THEME:
+"Blueprint". A cyanotype engineering drawing. Deep Prussian-blue paper with real fibre texture and slightly uneven exposure at the edges. The scooter is a precise side elevation in fine white ink lines with hidden lines dashed, centre marks on the wheels, thin dimension lines and arrowheads. Battery is shown by diagonal white hatching filling 84% of the deck. Range is dimensioned like a measurement: a long dimension line under the wheels carrying "19.1 km". Type: elegant narrow drafting lettering, large and legible. The slide control looks like a slide rule drawn in line with fine graduations and a solid white cursor as the handle. Locked: pure white line on blue. Unlocked: the wheels and the current path from deck to motor are traced over in one warm vermilion pencil, and the cursor is vermilion.

@@ -1,0 +1,16 @@
+Use your built-in image_gen tool (imagegen skill) to create ONE high-fidelity UI mockup image. Do not write code, SVG or HTML. The attached screenshot is a reference for two things only: the content of the screen and the real proportions of the scooter (long straight stem leaning slightly back, thin flat deck, small wheels with fenders, big gap under the handlebar, facing right). Do NOT copy its glass look, colours or layout: this is a new visual theme and must be clearly different.
+
+Canvas: landscape 3:2. Two full mobile app screens side by side on a plain neutral background, each a very tall narrow portrait screen, exactly like a modern phone (on a 1536x1024 canvas each screen is about 440 px wide and 950 px high) with rounded corners, flat and straight-on, no phone body, no hands, no perspective, no captions outside the screens. Left screen = scooter locked, right screen = same theme, scooter unlocked. Both must fit completely.
+
+Content on each screen, spelled exactly, nothing else:
+- top left: small scooter mark and "ScooterKey"; top right: one refresh icon button and one settings icon button
+- status: left screen "Locked", right screen "Unlocked"; small line "Checked 6:41 AM"
+- hero: the scooter, large
+- range "19.1" with small "km"; battery "84%"; odometer "6241"
+- bottom, thumb reach: one large control. Left screen: a slide control with its handle resting at the left, a closed padlock on the handle and the text "Slide to unlock". Right screen: handle at the right, open padlock, text "Lock motor".
+Layout: status, range and battery must be readable at a glance; the scooter keeps its long tall stem and is never squashed. Craft: real shipping-quality mobile UI, one confident idea, generous spacing, crisp legible type, strong contrast, exact spelling, comfortable touch sizes. No extra widgets, menus, tab bars, maps, charts, logos, watermarks or lorem ipsum.
+
+After generating, look at the result. If text is misspelled, a screen is cut off or the scooter is malformed, regenerate once with a targeted fix. Then copy the final PNG to ./result.png in the current directory and stop. Reply with one line.
+
+THEME:
+"Lightbox". Layered cut-paper art lit from behind, photographed like a real shadow box with depth: seven or eight sheets of thick coloured paper, clean knife-cut edges, soft shadows between the layers and light glowing through the gaps. The scene is a quiet city street with rooftops, trees and a bridge in layers; the scooter is the front layer, a finely cut paper silhouette with accurate proportions and small cut-out details in the wheels. Battery is shown by lit paper windows: a neat row of ten small windows, eight fully lit, the ninth lit less than half, the tenth dark. Clean rounded sans type on calm areas of paper. Locked: layers in deep teal, petrol and ink blue with only a faint glow far at the back. Unlocked: the lamp behind is on, layers in amber, terracotta, rose and cream, light pouring out around the scooter. The slide control is a slot cut in the paper with a round paper disc as the handle and a cut-out padlock with light shining through it.
